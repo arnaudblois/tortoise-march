@@ -3,7 +3,10 @@
 from enum import StrEnum
 from pathlib import Path
 
+import pytest
+
 from tortoisemarch.constraints import FieldRef, RawSQL
+from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.extensions import PostgresExtension
 from tortoisemarch.model_state import ConstraintState, FieldState, ModelState
 from tortoisemarch.operations import (
@@ -98,6 +101,20 @@ def test_auto_name_includes_rename_model(tmp_path: Path):
     fname = Path(out_path).name
 
     assert fname.startswith("0002_rename_companyuser_to_companymember")
+
+
+def test_auto_name_uses_table_names_when_model_name_is_unchanged(tmp_path: Path):
+    """A Meta.table change would otherwise read as a rename to the same name."""
+    (tmp_path / "0001_initial.py").touch()
+    operation = RenameModel(
+        old_name="Account",
+        new_name="Account",
+        old_db_table="account",
+        new_db_table="client",
+    )
+
+    path = Path(write_migration([operation], migrations_dir=tmp_path))
+    assert path.name == "0002_rename_account_to_client.py"
 
 
 def test_auto_name_prioritizes_models_over_indexes(tmp_path: Path):
@@ -218,3 +235,23 @@ def test_write_migration_imports_postgres_extension_helpers(tmp_path: Path):
     assert "from tortoisemarch.extensions import PostgresExtension" in content
     assert "from tortoisemarch.operations import AddExtension" in content
     assert "AddExtension(extension=PostgresExtension" in content
+
+
+def test_rejects_nonfinite_defaults_before_writing(tmp_path):
+    """Python repr of a non-finite float would generate an unbound name."""
+    operation = CreateModel(
+        "Rate",
+        "rate",
+        [("value", "FloatField", {"default": float("nan")})],
+    )
+    with pytest.raises(InvalidMigrationError, match="Non-finite"):
+        write_migration([operation], tmp_path)
+    assert not list(tmp_path.glob("000*.py"))
+
+
+def test_writer_rejects_numbers_the_loader_cannot_read(tmp_path):
+    """A five-digit prefix would make every future discovery fail."""
+    (tmp_path / "9999_final.py").touch()
+    with pytest.raises(InvalidMigrationError, match="9999"):
+        write_migration([], tmp_path, empty=True)
+    assert not list(tmp_path.glob("10000*.py"))

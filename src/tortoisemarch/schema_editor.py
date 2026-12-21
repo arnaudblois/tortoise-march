@@ -4,15 +4,9 @@ Operations describe *what* to do (CreateModel, AddField, etc.).
 SchemaEditor defines *how* to execute those operations for a backend (Postgres),
 and how to render SQL without execution (used by migrate(sql=True)).
 
-Foreign keys are supported: the FK column type matches the referenced PK
-(limited to SmallInt/Int/BigInt/UUID), and inline
-    REFERENCES "<related_table>" ("<to_field>") [ON DELETE <...>]
-is emitted on CREATE/ADD.
-
-Notes / limitations:
-- Changing UNIQUE/PRIMARY KEY after creation typically requires named
-  constraints (ADD/DROP CONSTRAINT). This implementation does not attempt to
-  synthesize constraint names; it focuses on null/default/type/rename changes.
+Foreign keys use the referenced column's SQL type without its identity
+generator. PostgreSQL keeps derived constraint and index names on rename,
+so later changes must refer to the names established by earlier operations.
 """
 
 from abc import ABC, abstractmethod
@@ -22,10 +16,22 @@ from typing import Any
 from tortoise import BaseDBAsyncClient
 
 from tortoisemarch.constraints import FieldRef, RawSQL
+from tortoisemarch.database_defaults import needs_temporary_default
 from tortoisemarch.exceptions import InvalidMigrationError
-from tortoisemarch.model_state import ConstraintKind, ConstraintState
-from tortoisemarch.operations import constraint_db_name, default_index_name
-from tortoisemarch.schema_filtering import FK_TYPES, NON_SCHEMA_FIELD_TYPES
+from tortoisemarch.model_state import ConstraintKind, ConstraintState, ManyToManyState
+from tortoisemarch.operations import (
+    constraint_db_name,
+    default_index_name,
+    physical_fk_constraint_name,
+)
+from tortoisemarch.schema_filtering import (
+    FK_TYPES,
+    INTEGER_RANK,
+    NON_SCHEMA_FIELD_TYPES,
+    normalize_on_delete,
+    supports_type_change,
+    uses_explicit_field_options,
+)
 
 PY_CALLABLE_SENTINELS = {"python_callable"}
 
@@ -48,6 +54,11 @@ class SchemaEditor(ABC):
                 f"Connection object {conn!r} has neither 'execute_script' nor 'execute'"
             )
             raise TypeError(msg)
+
+    async def execute_statements(self, conn: Any, statements: list[str]) -> None:
+        """Execute a sequence of operation SQL statements in order."""
+        for statement in statements:
+            await self._execute(conn, statement)
 
     @abstractmethod
     async def create_model(
@@ -299,7 +310,7 @@ class PostgresSchemaEditor(SchemaEditor):
     @staticmethod
     def _q_ident(name: str) -> str:
         """Return a safely quoted identifier for Postgres."""
-        return f'"{name}"'
+        return '"' + name.replace('"', '""') + '"'
 
     @staticmethod
     def _sql_string_literal(value: str) -> str:
@@ -329,6 +340,22 @@ class PostgresSchemaEditor(SchemaEditor):
         msg = f"Unsupported default literal: {default!r}"
         raise TypeError(msg)
 
+    def _column_default_sql(self, options: dict[str, Any]) -> str | None:
+        """Render explicit database defaults, with legacy default fallback."""
+        default = options.get("db_default")
+        if default is None:
+            return self._render_default_sql(options.get("default"))
+        if default["kind"] == "none":
+            return None
+        value = default["value"]
+        if default["kind"] == "sql":
+            return value
+        if value is None:
+            return "NULL"
+        if isinstance(value, str):
+            return self._sql_string_literal(value)
+        return self._render_default_sql(value)
+
     @staticmethod
     def _field_type_from_options(options: dict[str, Any] | None) -> str | None:
         """Return the abstract field type from options, if present."""
@@ -348,22 +375,6 @@ class PostgresSchemaEditor(SchemaEditor):
         if field_type in FK_TYPES:
             return f"{field_name}_id"
         return field_name
-
-    @staticmethod
-    def _normalize_on_delete(val: str | None) -> str | None:
-        """Normalize on_delete to a valid SQL clause."""
-        if not val:
-            return None
-        up = str(val).upper().replace("_", " ")
-        aliases = {
-            "SET NULL": "SET NULL",
-            "SET DEFAULT": "SET DEFAULT",
-            "CASCADE": "CASCADE",
-            "RESTRICT": "RESTRICT",
-            "NO ACTION": "NO ACTION",
-            "DO NOTHING": "NO ACTION",
-        }
-        return aliases.get(up, up)
 
     @staticmethod
     def _index_name(db_table: str, colname: str) -> str:
@@ -395,14 +406,26 @@ class PostgresSchemaEditor(SchemaEditor):
         """Return the default PostgreSQL FK constraint name for one column."""
         return f"{db_table.lower()}_{column_name.lower()}_fkey"
 
-    def _render_drop_fk_constraint_sql(self, db_table: str, column_name: str) -> str:
+    def _render_drop_fk_constraint_sql(
+        self,
+        db_table: str,
+        column_name: str,
+        *,
+        modern: bool = False,
+    ) -> str:
         """Return SQL to drop the FK constraint backing one column."""
+        if modern:
+            name = physical_fk_constraint_name(db_table, column_name)
+            return (
+                f"ALTER TABLE {self._q_ident(db_table.lower())} "
+                f"DROP CONSTRAINT {self._q_ident(name)};"
+            )
         return self.sql_drop_constraint(
             db_table=db_table,
             name=self._fk_constraint_name(db_table, column_name),
         )
 
-    def _render_add_fk_constraint_sql(
+    def _render_add_fk_constraint_sql(  # noqa: PLR0913
         self,
         db_table: str,
         column_name: str,
@@ -410,6 +433,7 @@ class PostgresSchemaEditor(SchemaEditor):
         related_table: str | None,
         to_field: str | None,
         on_delete: str | None,
+        modern: bool = False,
     ) -> str:
         """Return SQL to create the FK constraint backing one column."""
         if not related_table:
@@ -419,8 +443,12 @@ class PostgresSchemaEditor(SchemaEditor):
             )
             raise InvalidMigrationError(msg)
 
-        normalized_on_delete = self._normalize_on_delete(on_delete)
-        constraint_name = self._fk_constraint_name(db_table, column_name)
+        normalized_on_delete = normalize_on_delete(on_delete)
+        constraint_name = (
+            physical_fk_constraint_name(db_table, column_name)
+            if modern
+            else self._fk_constraint_name(db_table, column_name)
+        )
         sql = (
             f"ALTER TABLE {self._q_ident(db_table.lower())} "
             f"ADD CONSTRAINT {self._q_ident(constraint_name)} "
@@ -545,16 +573,17 @@ class PostgresSchemaEditor(SchemaEditor):
 
         # ---- default -----------------------------------------------------
 
-        if "default" in options:
-            rendered = self._render_default_sql(options["default"])
-            if rendered is not None:
-                parts.append(f"DEFAULT {rendered}")
+        rendered = self._column_default_sql(options)
+        if rendered is not None:
+            parts.append(f"DEFAULT {rendered}")
 
         # ---- foreign key -------------------------------------------------
 
-        if field_type in FK_TYPES:
+        if field_type in FK_TYPES and options.get("db_constraint", True):
             related_table = options.get("related_table")
-            to_field = options.get("to_field", "id")
+            to_field = (
+                options.get("referenced_column") or options.get("to_field") or "id"
+            )
 
             if not related_table:
                 msg = f"FK field {name!r} missing related_table"
@@ -565,7 +594,7 @@ class PostgresSchemaEditor(SchemaEditor):
                 f"({self._q_ident(to_field)})",
             )
 
-            on_delete = self._normalize_on_delete(options.get("on_delete"))
+            on_delete = normalize_on_delete(options.get("on_delete"))
             if on_delete:
                 parts.append(f"ON DELETE {on_delete}")
 
@@ -606,7 +635,10 @@ class PostgresSchemaEditor(SchemaEditor):
 
     def sql_rename_model(self, old_table: str, new_table: str) -> str:
         """Return the SQL to rename a model's backing table."""
-        return f'ALTER TABLE "{old_table}" RENAME TO "{new_table}"'
+        return (
+            f"ALTER TABLE {self._q_ident(old_table)} "
+            f"RENAME TO {self._q_ident(new_table)}"
+        )
 
     def sql_drop_model(self, db_table: str) -> str:
         """Write the SQL to drop a model."""
@@ -620,10 +652,21 @@ class PostgresSchemaEditor(SchemaEditor):
         options: dict[str, Any],
     ) -> str:
         """Return the SQL to add a column to the table."""
-        sql = (
-            f"ALTER TABLE {self._q_ident(db_table.lower())} "
-            f"ADD COLUMN {self._column_def(db_table, field_name, field_type, options)};"
-        )
+        backfill = needs_temporary_default(options)
+        column_options = options
+        if backfill:
+            column_options = {
+                **options,
+                "db_default": {"kind": "literal", "value": options["default"]},
+            }
+        column_def = self._column_def(db_table, field_name, field_type, column_options)
+        sql = f"ALTER TABLE {self._q_ident(db_table.lower())} ADD COLUMN {column_def};"
+        if backfill:
+            colname = self._resolve_column_name(field_name, field_type, options)
+            sql += (
+                f"\nALTER TABLE {self._q_ident(db_table.lower())} "
+                f"ALTER COLUMN {self._q_ident(colname)} DROP DEFAULT;"
+            )
         if self._should_index(options):
             colname = self._resolve_column_name(field_name, field_type, options)
             sql += (
@@ -656,56 +699,101 @@ class PostgresSchemaEditor(SchemaEditor):
         With compact/sparse options, missing keys mean "unknown/implicit", not a
         concrete default. We only emit SQL when we can confidently detect a change.
         """
-        stmts: list[str] = []
-
-        old_type = old.get("type") or old.get("field_type")
-        new_type = new.get("type") or new.get("field_type")
-
-        # If type is missing on either side, we can't safely infer this path here.
-        if old_type is None or new_type is None:
+        old_type = self._field_type_from_options(old)
+        new_type = self._field_type_from_options(new)
+        if not supports_type_change(old_type, new_type):
             return []
 
-        # Safe integer widening (SMALLINT -> INT -> BIGINT).
-        int_rank = {"SmallIntField": 0, "IntField": 1, "BigIntField": 2}
-        if old_type in int_rank and new_type in int_rank:
-            if int_rank[new_type] > int_rank[old_type]:
-                new_sql_type = self.sql_for_field(new_type, new)
-                stmts.append(
-                    f"ALTER TABLE {self._q_ident(db_table.lower())} "
-                    f"ALTER COLUMN {self._q_ident(column_name)} "
-                    f"TYPE {new_sql_type};",
+        if old_type == new_type:
+            # A missing length in a compact migration means unknown. Assuming
+            # VARCHAR(255) here could silently shrink an existing column.
+            if new_type != "CharField" or None in (
+                old.get("max_length"),
+                new.get("max_length"),
+            ):
+                return []
+            if old["max_length"] == new["max_length"]:
+                return []
+
+        # IDENTITY is a column property, never part of ALTER COLUMN TYPE.
+        sql_type = self.sql_for_field(new_type, {**new, "generated": False})
+        return [
+            f"ALTER TABLE {self._q_ident(db_table.lower())} "
+            f"ALTER COLUMN {self._q_ident(column_name)} TYPE {sql_type};",
+        ]
+
+    def _alter_column_attributes(
+        self,
+        db_table: str,
+        column_name: str,
+        old_options: dict[str, Any],
+        new_options: dict[str, Any],
+    ) -> list[str]:
+        """Order type, default and identity changes on one physical column.
+
+        PostgreSQL disallows a default and identity on the same column.
+        Drop identity first when leaving it and add it last when enabling it.
+        """
+        statements: list[str] = []
+        table_sql = self._q_ident(db_table.lower())
+        column_sql = self._q_ident(column_name)
+        old_generated = bool(old_options.get("generated"))
+        new_generated = bool(new_options.get("generated"))
+        if old_generated and not new_generated:
+            statements.append(
+                f"ALTER TABLE {table_sql} ALTER COLUMN {column_sql} DROP IDENTITY;",
+            )
+
+        statements.extend(
+            self._sql_alter_type_if_supported(
+                db_table,
+                column_name,
+                old_options,
+                new_options,
+            ),
+        )
+
+        alter_column = f"ALTER TABLE {table_sql} ALTER COLUMN {column_sql}"
+        if old_options.get("null", False) != new_options.get("null", False):
+            action = "DROP" if new_options.get("null") else "SET"
+            statements.append(f"{alter_column} {action} NOT NULL;")
+
+        # Compare SQL so Python-only default changes remain state-only.
+        if (old_options.get("default"), old_options.get("db_default")) != (
+            new_options.get("default"),
+            new_options.get("db_default"),
+        ):
+            old_default = self._column_default_sql(old_options)
+            new_default = self._column_default_sql(new_options)
+            if old_default != new_default:
+                action = (
+                    "DROP DEFAULT"
+                    if new_default is None
+                    else f"SET DEFAULT {new_default}"
                 )
-            return stmts
+                statements.append(f"{alter_column} {action};")
 
-        if old_type == "CharField" and new_type == "TextField":
-            stmts.append(
-                f"ALTER TABLE {self._q_ident(db_table.lower())} "
-                f"ALTER COLUMN {self._q_ident(column_name)} "
-                "TYPE TEXT;",
+        if new_generated and not old_generated:
+            statements.append(
+                f"ALTER TABLE {table_sql} ALTER COLUMN {column_sql} "
+                "ADD GENERATED BY DEFAULT AS IDENTITY;",
             )
-            return stmts
-
-        if old_type != "CharField" or new_type != "CharField":
-            return []
-
-        # IMPORTANT: if either side does not specify max_length, treat as unknown.
-        # Do NOT assume 255, because that will mask real changes after compaction.
-        if "max_length" not in old or "max_length" not in new:
-            return []
-
-        old_len = old["max_length"]
-        new_len = new["max_length"]
-
-        if old_len != new_len:
-            stmts.append(
-                f"ALTER TABLE {self._q_ident(db_table.lower())} "
-                f"ALTER COLUMN {self._q_ident(column_name)} "
-                f"TYPE VARCHAR({new_len});",
+            # ADD IDENTITY locks the table while we find its largest key.
+            # setval(..., 1, false) returns 1 on the next insert for empty
+            # tables and tables containing only nonpositive IDs.
+            sequence = (
+                f"pg_get_serial_sequence({self._sql_string_literal(table_sql)}, "
+                f"{self._sql_string_literal(column_name)})"
+            )
+            statements.append(
+                f"SELECT setval({sequence}, "  # noqa: S608 - identifiers are quoted
+                f"GREATEST(COALESCE(MAX({column_sql}), 1), 1), "
+                f"COALESCE(MAX({column_sql}) >= 1, FALSE)) FROM {table_sql};",
             )
 
-        return stmts
+        return statements
 
-    def sql_alter_field(  # noqa: C901, PLR0912, PLR0915
+    def sql_alter_field(  # noqa: C901, PLR0912
         self,
         db_table: str,
         field_name: str,
@@ -713,96 +801,79 @@ class PostgresSchemaEditor(SchemaEditor):
         new_options: dict[str, Any],
         new_name: str | None = None,
     ) -> list[str]:
-        """Return the sql to alter the field in Postgres."""
+        """Alter the original column before renaming it and rebuilding dependencies."""
+        # Old sparse option dictionaries retain their original DDL interpretation.
+        modern = uses_explicit_field_options(old_options, new_options)
         statements: list[str] = []
         old_type = self._field_type_from_options(old_options)
         new_type = self._field_type_from_options(new_options)
         field_type = new_type or old_type
-        column_opts: dict[str, Any] = {}
-        db_column = new_options.get("db_column") or old_options.get("db_column")
-        if db_column is not None:
-            column_opts["db_column"] = db_column
-        column_name = self._resolve_column_name(
-            field_name,
-            field_type,
-            column_opts or None,
-        )
-
-        # Type changes (limited safe cases)
-        type_stmts = self._sql_alter_type_if_supported(
-            db_table=db_table,
-            column_name=column_name,
-            old=old_options,
-            new=new_options,
-        )
-        statements += type_stmts
-
-        # NULL / NOT NULL
-        if old_options.get("null", False) != new_options.get("null", False):
-            if new_options.get("null", False):
-                statements.append(
-                    f"ALTER TABLE {self._q_ident(db_table.lower())} "
-                    f"ALTER COLUMN {self._q_ident(column_name)} DROP NOT NULL;",
-                )
-            else:
-                statements.append(
-                    f"ALTER TABLE {self._q_ident(db_table.lower())} "
-                    f"ALTER COLUMN {self._q_ident(column_name)} SET NOT NULL;",
-                )
-
-        # DEFAULT
-        # Render defaults to SQL so we only emit changes when the actual SQL
-        # literal differs (e.g., callable vs literal string).
-        if old_options.get("default") != new_options.get("default"):
-            old_rendered = self._render_default_sql(old_options.get("default"))
-            new_rendered = self._render_default_sql(new_options.get("default"))
-            if old_rendered == new_rendered:
-                # No-op if both render to the same SQL (or both non-renderable).
-                pass
-            elif new_rendered is not None:
-                statements.append(
-                    f"ALTER TABLE {self._q_ident(db_table.lower())} "
-                    f"ALTER COLUMN {self._q_ident(column_name)} "
-                    f"SET DEFAULT {new_rendered};",
-                )
-            elif old_rendered is not None:
-                # New default is effectively NULL/unset: drop existing default.
-                statements.append(
-                    f"ALTER TABLE {self._q_ident(db_table.lower())} "
-                    f"ALTER COLUMN {self._q_ident(column_name)} DROP DEFAULT;",
-                )
-
-        old_unique = bool(old_options.get("unique")) and not old_options.get(
-            "primary_key",
-            False,
-        )
-        new_unique = bool(new_options.get("unique")) and not new_options.get(
-            "primary_key",
-            False,
-        )
         old_col = self._resolve_column_name(field_name, field_type, old_options)
         new_col = self._resolve_column_name(
             new_name or field_name,
             field_type,
             new_options,
         )
+        column_name = old_col
+        if not modern:
+            # Legacy sparse alters resolved the working column using whichever
+            # side supplied an override. Keep that behavior on replay.
+            db_column = new_options.get("db_column") or old_options.get("db_column")
+            column_name = self._resolve_column_name(
+                field_name,
+                field_type,
+                {"db_column": db_column},
+            )
 
-        if old_unique and (not new_unique or old_col != new_col):
+        old_is_fk = old_type in FK_TYPES and old_options.get("db_constraint", True)
+        new_is_fk = new_type in FK_TYPES and new_options.get("db_constraint", True)
+        action_changed = normalize_on_delete(
+            old_options.get("on_delete"),
+        ) != normalize_on_delete(new_options.get("on_delete"))
+        if modern:
+            fk_changed = old_is_fk != new_is_fk or old_col != new_col or action_changed
+        else:
+            fk_changed = old_is_fk and new_is_fk and action_changed
+        if modern and old_is_fk and fk_changed:
+            statements.append(
+                self._render_drop_fk_constraint_sql(db_table, old_col, modern=True),
+            )
+
+        statements.extend(
+            self._alter_column_attributes(
+                db_table,
+                column_name,
+                old_options,
+                new_options,
+            ),
+        )
+        old_unique = old_options.get("unique") and not old_options.get("primary_key")
+        new_unique = new_options.get("unique") and not new_options.get("primary_key")
+        rename_unique = modern and old_unique and new_unique and old_col != new_col
+        if old_unique and not rename_unique and (not new_unique or old_col != new_col):
             statements.append(
                 self.sql_drop_constraint(
-                    db_table=db_table,
-                    name=constraint_db_name(
-                        db_table,
-                        ConstraintState(kind=ConstraintKind.UNIQUE, columns=(old_col,)),
-                    ),
+                    db_table,
+                    default_index_name(db_table, (old_col,), unique=True),
                 ),
             )
 
-        # (Optional) RENAME as a separate statement at the end
-        if new_name and new_name != field_name:
+        if (modern and old_col != new_col) or (
+            not modern and new_name and new_name != field_name
+        ):
             statements.append(self.sql_rename_field(db_table, old_col, new_col))
 
-        if new_unique and (not old_unique or old_col != new_col):
+        # In-place renames preserve dependent foreign keys and avoid rebuilding
+        # an otherwise identical index on a potentially large table.
+        if rename_unique:
+            statements.append(
+                self.sql_rename_constraint(
+                    db_table,
+                    default_index_name(db_table, (old_col,), unique=True),
+                    default_index_name(db_table, (new_col,), unique=True),
+                ),
+            )
+        elif new_unique and (not old_unique or old_col != new_col):
             statements.append(
                 self.sql_add_constraint(
                     db_table=db_table,
@@ -813,50 +884,41 @@ class PostgresSchemaEditor(SchemaEditor):
                 ),
             )
 
-        # Index creation/drop based on index flag changes
         old_index = self._should_index(old_options)
         new_index = self._should_index(new_options)
-        old_colname = old_col
-        new_colname = new_col
-
-        if old_index and (not new_index or old_colname != new_colname):
+        rename_index = modern and old_index and new_index and old_col != new_col
+        if rename_index:
             statements.append(
-                self._render_drop_index_sql(
-                    default_index_name(db_table, (old_colname,), unique=False),
+                self.sql_rename_index(
+                    self._index_name(db_table, old_col),
+                    self._index_name(db_table, new_col),
                 ),
             )
-
-        old_is_fk = old_type in FK_TYPES
-        new_is_fk = new_type in FK_TYPES
-        if old_is_fk and new_is_fk:
-            old_on_delete = self._normalize_on_delete(old_options.get("on_delete"))
-            new_on_delete = self._normalize_on_delete(new_options.get("on_delete"))
-            if old_on_delete != new_on_delete:
-                statements.append(
-                    self._render_drop_fk_constraint_sql(
-                        db_table=db_table,
-                        column_name=old_col,
-                    ),
-                )
-
-        if new_index and (not old_index or old_colname != new_colname):
+        elif old_index and (not new_index or old_col != new_col):
             statements.append(
-                self._render_create_index_sql(db_table, (new_colname,), unique=False),
+                self._render_drop_index_sql(self._index_name(db_table, old_col)),
             )
 
-        if old_is_fk and new_is_fk:
-            old_on_delete = self._normalize_on_delete(old_options.get("on_delete"))
-            new_on_delete = self._normalize_on_delete(new_options.get("on_delete"))
-            if old_on_delete != new_on_delete:
-                statements.append(
-                    self._render_add_fk_constraint_sql(
-                        db_table=db_table,
-                        column_name=new_col,
-                        related_table=new_options.get("related_table"),
-                        to_field=new_options.get("to_field"),
-                        on_delete=new_options.get("on_delete"),
-                    ),
-                )
+        if not modern and old_is_fk and fk_changed:
+            statements.append(self._render_drop_fk_constraint_sql(db_table, old_col))
+
+        if new_index and not rename_index and (not old_index or old_col != new_col):
+            statements.append(
+                self._render_create_index_sql(db_table, (new_col,), unique=False),
+            )
+
+        if new_is_fk and fk_changed:
+            statements.append(
+                self._render_add_fk_constraint_sql(
+                    db_table=db_table,
+                    column_name=new_col,
+                    related_table=new_options.get("related_table"),
+                    to_field=new_options.get("referenced_column")
+                    or new_options.get("to_field"),
+                    on_delete=new_options.get("on_delete"),
+                    modern=modern,
+                ),
+            )
 
         return statements
 
@@ -875,6 +937,107 @@ class PostgresSchemaEditor(SchemaEditor):
             f"ALTER TABLE {self._q_ident(db_table.lower())} "
             f"RENAME COLUMN {self._q_ident(old_name)} TO {self._q_ident(new_name)};"
         )
+
+    def sql_assert_many_to_many_exists(self, relation: ManyToManyState) -> str:
+        """Check that a through table exists before recording its adoption."""
+        table = self._sql_string_literal(self._q_ident(relation.through))
+        message = self._sql_string_literal(
+            f"Cannot adopt missing through table {relation.through!r}",
+        )
+        return (
+            f"DO $$ BEGIN IF to_regclass({table}) IS NULL THEN "
+            f"RAISE EXCEPTION USING MESSAGE = {message}; END IF; END $$;"
+        )
+
+    @staticmethod
+    def _validate_association_endpoints(
+        old: ManyToManyState,
+        new: ManyToManyState,
+    ) -> None:
+        """Reject ownership or endpoint changes requiring a custom migration."""
+        if old.managed != new.managed or (
+            old.owner_table,
+            old.related_table,
+            old.backward_field,
+            old.forward_field,
+        ) != (
+            new.owner_table,
+            new.related_table,
+            new.backward_field,
+            new.forward_field,
+        ):
+            msg = (
+                "Unsupported change of many-to-many endpoints or ownership "
+                f"for {old.key}. Use a reviewed custom migration."
+            )
+            raise InvalidMigrationError(msg)
+
+    def sql_alter_many_to_many(
+        self,
+        old: ManyToManyState,
+        new: ManyToManyState,
+    ) -> list[str]:
+        """Rename or change the enforcement of a compatible association table."""
+        self._validate_association_endpoints(old, new)
+        if not old.managed:
+            return []
+        old_keys = (old.backward_key, old.forward_key)
+        new_keys = (new.backward_key, new.forward_key)
+        if old_keys != new_keys and any(
+            old_key != new_key and new_key in old_keys
+            for old_key, new_key in zip(old_keys, new_keys, strict=True)
+        ):
+            msg = (
+                f"Overlapping many-to-many key renames on {old.through}. "
+                "Rename the keys in separate migrations."
+            )
+            raise InvalidMigrationError(msg)
+        physical_changed = old.through != new.through or old_keys != new_keys
+        fk_changed = (
+            physical_changed
+            or old.db_constraint != new.db_constraint
+            or old.on_delete != new.on_delete
+        )
+        unique_changed = physical_changed or old.unique != new.unique
+        statements = []
+        if old.unique and unique_changed:
+            statements.append(
+                self.sql_drop_index(
+                    default_index_name(old.through, old_keys, unique=True),
+                ),
+            )
+        if old.db_constraint and fk_changed:
+            statements.extend(
+                self._render_drop_fk_constraint_sql(old.through, key, modern=True)
+                for key in old_keys
+            )
+        if old.through != new.through:
+            statements.append(self.sql_rename_model(old.through, new.through) + ";")
+        for old_key, new_key in zip(old_keys, new_keys, strict=True):
+            if old_key != new_key:
+                statements.append(self.sql_rename_field(new.through, old_key, new_key))
+        if new.db_constraint and fk_changed:
+            statements.extend(
+                self._render_add_fk_constraint_sql(
+                    new.through,
+                    key,
+                    related_table=options["related_table"],
+                    to_field=options.get("referenced_column") or options["to_field"],
+                    on_delete=options["on_delete"],
+                    modern=True,
+                )
+                for key, _, options in new.columns()
+            )
+        if new.unique and unique_changed:
+            statements.append(
+                self.sql_create_index(
+                    new.through,
+                    default_index_name(new.through, new_keys, unique=True),
+                    new_keys,
+                    unique=True,
+                ),
+            )
+        return statements
 
     def sql_create_index(
         self,
@@ -960,9 +1123,8 @@ class PostgresSchemaEditor(SchemaEditor):
     ) -> None:
         """Execute the SQL to create a model."""
         sql = self.sql_create_model(db_table, fields)
-        for stmt in sql.split("\n"):
-            if stmt.strip():
-                await self._execute(conn, stmt)
+        # A newline may belong to a quoted default. Let PostgreSQL parse the script.
+        await self._execute(conn, sql)
 
     async def rename_model(self, conn, old_table: str, new_table: str) -> None:
         """Execute the SQL to rename a model."""
@@ -992,9 +1154,8 @@ class PostgresSchemaEditor(SchemaEditor):
     ) -> None:
         """Execute the SQL to add a field."""
         sql = self.sql_add_field(db_table, field_name, field_type, options)
-        for stmt in sql.split("\n"):
-            if stmt.strip():
-                await self._execute(conn, stmt)
+        # A newline may belong to a quoted default. Let PostgreSQL parse the script.
+        await self._execute(conn, sql)
 
     async def remove_field(
         self,
@@ -1148,7 +1309,7 @@ class PostgresSchemaEditor(SchemaEditor):
             if ref not in fk_map:
                 msg = (
                     f"Unsupported FK referenced_type {ref!r}. "
-                    "Only integer-based fields or UUIDField can be referenced."
+                    "Only integer, UUID and character fields can be referenced."
                 )
                 raise InvalidMigrationError(msg)
             return fk_map[ref]
@@ -1195,7 +1356,7 @@ class PostgresSchemaEditor(SchemaEditor):
         # Tortoise sets `generated=True` on integer PKs. We mirror that with
         # PostgreSQL IDENTITY syntax instead of SERIAL.
         if (
-            field_type in {"IntField", "SmallIntField", "BigIntField"}
+            field_type in INTEGER_RANK
             and options.get("primary_key")
             and options.get("generated")
         ):

@@ -8,11 +8,13 @@ captures foreign-key metadata so we can generate correct FK SQL.
 
 import inspect
 from typing import Any
+from uuid import uuid4
 
 from tortoise import Model, Tortoise, fields
 from tortoise.fields.data import CharEnumFieldInstance, IntEnumFieldInstance
 
 from tortoisemarch.constraints import normalize_exclusion_expressions
+from tortoisemarch.database_defaults import extract_db_default
 from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.extensions import PostgresExtension
 from tortoisemarch.model_state import (
@@ -20,18 +22,24 @@ from tortoisemarch.model_state import (
     ConstraintState,
     FieldState,
     IndexState,
+    ManyToManyState,
     ModelState,
     ProjectState,
 )
-from tortoisemarch.schema_filtering import FK_TYPES
+from tortoisemarch.schema_filtering import (
+    FK_TYPES,
+    INTEGER_RANK,
+    is_schema_field_type,
+    normalize_on_delete,
+)
 
 # ------------------------------- helpers --------------------------------
 
 CANONICAL_FIELD_TYPES: list[tuple[str, type]] = [
-    # Integers
+    # Check subclasses first. SmallIntField and BigIntField inherit IntField.
     ("SmallIntField", fields.SmallIntField),
-    ("IntField", fields.IntField),
     ("BigIntField", fields.BigIntField),
+    ("IntField", fields.IntField),
     # Booleans
     ("BooleanField", fields.BooleanField),
     # Character/text
@@ -51,7 +59,6 @@ CANONICAL_FIELD_TYPES: list[tuple[str, type]] = [
     ("TimedeltaField", fields.TimeDeltaField),
     # JSON
     ("JSONField", fields.JSONField),
-    # Enums, we use *instance* classes, not the top-level factory
     ("IntEnumField", IntEnumFieldInstance),
     ("CharEnumField", CharEnumFieldInstance),
 ]
@@ -95,32 +102,6 @@ def _field_type_name(field: Any) -> str:
     return raw_name  # custom/unsupported-type fallback
 
 
-def _is_relational(field: Any) -> bool:
-    """Best-effort detection for relational fields."""
-    tname = _field_type_name(field)
-    return tname in {
-        "ForeignKeyFieldInstance",
-        "OneToOneFieldInstance",
-        "ManyToManyFieldInstance",
-    }
-
-
-def _normalize_on_delete(val: str | None) -> str | None:
-    """Normalize on_delete to a common SQL spelling (Postgres-style)."""
-    if not val:
-        return None
-    up = str(val).upper().replace("_", " ")
-    aliases = {
-        "CASCADE": "CASCADE",
-        "SET NULL": "SET NULL",
-        "SET DEFAULT": "SET DEFAULT",
-        "RESTRICT": "RESTRICT",
-        "NO ACTION": "NO ACTION",
-        "DO NOTHING": "NO ACTION",  # treat DO NOTHING same as NO ACTION
-    }
-    return aliases.get(up, up)
-
-
 def _resolve_related_bits(
     field: Any,
 ) -> tuple[str | None, str | None, str, str | None]:
@@ -134,7 +115,7 @@ def _resolve_related_bits(
     related_table: str | None = None
     related_model_label: str | None = None
     to_field = getattr(field, "to_field", "id")
-    on_delete = _normalize_on_delete(getattr(field, "on_delete", None))
+    on_delete = normalize_on_delete(getattr(field, "on_delete", None))
 
     related_model = getattr(field, "related_model", None)
     if related_model is None:
@@ -217,12 +198,47 @@ def _infer_referenced_type(field: Any) -> str | None:
     model_label = f"{related_model.__module__}.{related_model.__name__}"
     msg = (
         f"Unsupported FK target type '{tname}' on {model_label}.{to_field}. "
-        "Only integer-based fields or UUIDField can be referenced."
+        "Only integer, UUID and character fields can be referenced."
     )
     raise InvalidMigrationError(msg)
 
 
 # ------------------------------ extractors ------------------------------
+
+
+def _extract_relation_options(field: Any, field_type: str) -> dict[str, Any]:
+    """Resolve logical relation metadata and the physical columns used in SQL."""
+    related_table, related_model_label, to_field, on_delete = _resolve_related_bits(
+        field,
+    )
+    ref_type = _infer_referenced_type(field)  # may be None if unresolved
+
+    opts: dict[str, Any] = {
+        "related_table": related_table,  # preferred for SQL rendering
+        "related_model": related_model_label,  # informational/debug
+        "to_field": to_field,
+        "on_delete": on_delete,
+        "referenced_type": ref_type,  # 'IntField'/'UUIDField'/... or None
+    }
+    opts["db_constraint"] = field.db_constraint
+    related_field = getattr(field, "to_field_instance", None)
+    if related_field is not None:
+        target_column = related_field.source_field or to_field
+        if target_column != to_field:
+            opts["referenced_column"] = target_column
+        if ref_type == "CharField":
+            opts["max_length"] = related_field.max_length
+    model = getattr(field, "model", None)
+    if model is not None:
+        backing = model._meta.fields_map.get(field.source_field)  # noqa: SLF001
+        if backing is not None:
+            opts["db_column"] = backing.source_field or field.source_field
+    if field_type == "OneToOneFieldInstance":
+        # We always persist one-to-one as unique so generated SQL and diffs
+        # remain stable even if upstream field metadata changes.
+        opts["unique"] = True
+
+    return opts
 
 
 def extract_field_state(name: str, field: Any) -> FieldState:
@@ -233,44 +249,46 @@ def extract_field_state(name: str, field: Any) -> FieldState:
     opts: dict[str, Any] = {
         "null": bool(getattr(field, "nullable", getattr(field, "null", False))),
         "default": _safe_default(getattr(field, "default", None)),
+        "db_default": extract_db_default(field),
+        "auto_now": bool(getattr(field, "auto_now", False)),
+        "auto_now_add": bool(getattr(field, "auto_now_add", False)),
         "unique": bool(getattr(field, "unique", False)),
         "index": bool(getattr(field, "index", False)),
         "primary_key": bool(getattr(field, "pk", getattr(field, "primary_key", False))),
     }
+
+    python_default = getattr(field, "default", None)
+    for factory, label in ((list, "list"), (dict, "dict"), (uuid4, "uuid4")):
+        if python_default is factory:
+            opts["default_callable"] = label
+            break
+
+    if opts["primary_key"] and field_type in INTEGER_RANK:
+        opts["generated"] = bool(field.generated)
+    elif getattr(field, "generated", False):
+        msg = f"Unsupported database-generated field {name!r} ({field_type})."
+        raise InvalidMigrationError(msg)
+
+    if opts.get("generated") and opts["db_default"] != {"kind": "none"}:
+        msg = (
+            f"Database-generated integer primary key {name!r} "
+            "cannot also declare db_default."
+        )
+        raise InvalidMigrationError(msg)
 
     # Column override (Tortoise uses `source_field` for the DB column name)
     if getattr(field, "source_field", None):
         opts["db_column"] = field.source_field or None
 
     # String / numeric precision
-    if hasattr(field, "max_length"):
-        opts["max_length"] = field.max_length
-    if hasattr(field, "max_digits"):
-        opts["max_digits"] = field.max_digits
-    if hasattr(field, "decimal_places"):
-        opts["decimal_places"] = field.decimal_places
+    for attribute in ("max_length", "max_digits", "decimal_places"):
+        if hasattr(field, attribute):
+            opts[attribute] = getattr(field, attribute)
 
     # Relational fields: capture FK and One-to-One metadata
     # We skip M2M which is handled via through tables.
-    if _is_relational(field) and field_type != "ManyToManyFieldInstance":
-        related_table, related_model_label, to_field, on_delete = _resolve_related_bits(
-            field,
-        )
-        ref_type = _infer_referenced_type(field)  # may be None if unresolved
-
-        opts.update(
-            {
-                "related_table": related_table,  # preferred for SQL rendering
-                "related_model": related_model_label,  # informational/debug
-                "to_field": to_field,
-                "on_delete": on_delete,
-                "referenced_type": ref_type,  # 'IntField'/'UUIDField'/... or None
-            },
-        )
-        if field_type == "OneToOneFieldInstance":
-            # We always persist one-to-one as unique so generated SQL and diffs
-            # remain stable even if upstream field metadata changes.
-            opts["unique"] = True
+    if field_type in FK_TYPES:
+        opts.update(_extract_relation_options(field, field_type))
 
     return FieldState(name=name, field_type=field_type, **opts)
 
@@ -526,37 +544,17 @@ def extract_model_state(model_cls: type[Model]) -> ModelState:
     field_states: dict[str, FieldState] = {}
     meta = model_cls._meta  # noqa: SLF001
 
-    # First pass: collect DB column names used by forward FK/O2O relations.
-    # This lets us later ignore scalar backing fields pointing to the same column.
-    fk_backing_columns: set[str] = set()
+    # Tortoise rewrites a relation's source_field to the *attribute* of
+    # its scalar backing field. That field holds the actual column override.
+    # Keep one logical field so an FK cannot create a duplicate SQL column.
+    backing_fields = {
+        field.source_field or f"{name}_id"
+        for name, field in meta.fields_map.items()
+        if _field_type_name(field) in FK_TYPES
+    }
     for fname, field in meta.fields_map.items():
-        tname = _field_type_name(field)
-        if tname in FK_TYPES:
-            # Tortoise uses `source_field` as the actual DB column; if missing,
-            # conventions give `<name>_id`.
-            db_column = getattr(field, "source_field", None) or f"{fname}_id"
-            fk_backing_columns.add(db_column)
-
-    # Second pass: build FieldState only for real DB fields
-    for fname, field in meta.fields_map.items():
-        tname = _field_type_name(field)
-
-        # 1) Skip ManyToMany pseudo-fields entirely.
-        if tname == "ManyToManyFieldInstance":
+        if fname in backing_fields or not is_schema_field_type(_field_type_name(field)):
             continue
-
-        # 2) Skip obvious reverse relations (no DB column; not a real field).
-        #    Tortoise uses BackwardFKRelation and friends for these.
-        if tname == "BackwardFKRelation":
-            continue
-
-        # 3) Skip scalar backing fields for FK columns if the FK already covers them.
-        #    Example: "author_id" (UUIDField) vs "author" (ForeignKeyFieldInstance).
-        if fname in fk_backing_columns and not _is_relational(field):
-            # We already have a forward relation whose DB column is this name.
-            # The FK FieldState will emit the correct column via its source_field.
-            continue
-
         field_states[fname.lower()] = extract_field_state(fname, field)
 
     meta_config = getattr(model_cls, "Meta", None)
@@ -568,6 +566,95 @@ def extract_model_state(model_cls: type[Model]) -> ModelState:
         indexes=_extract_model_indexes(meta, meta_config),
         constraints=_extract_model_constraints(meta, meta_config),
     )
+
+
+def _association_target(model: type[Model]) -> dict[str, Any]:
+    """Resolve the actual PK column and SQL type of a join-table endpoint."""
+    meta = model._meta  # noqa: SLF001
+    pk = meta.pk
+    field_type = _field_type_name(pk)
+    if field_type not in {
+        "SmallIntField",
+        "IntField",
+        "BigIntField",
+        "UUIDField",
+        "CharField",
+    }:
+        msg = f"Unsupported many-to-many target type {field_type} on {model.__name__}."
+        raise InvalidMigrationError(msg)
+    target = {"referenced_type": field_type, "to_field": meta.pk_attr}
+    if pk.source_field and pk.source_field != meta.pk_attr:
+        target["referenced_column"] = pk.source_field
+    if field_type == "CharField":
+        target["max_length"] = pk.max_length
+    return target
+
+
+def _extract_many_to_many(
+    apps,
+    registered_tables: set[str],
+) -> dict[str, ManyToManyState]:
+    """Track forward relationships, including those using registered through models."""
+    relationships = {}
+    managed_tables = set()
+    for models in apps.values():
+        for model in models.values():
+            meta = model._meta  # noqa: SLF001
+            for name in sorted(meta.m2m_fields):
+                relation = meta.fields_map[name]
+                if relation._generated:  # noqa: SLF001
+                    continue
+                if (
+                    not relation.through
+                    or not relation.backward_key
+                    or not relation.related_model
+                ):
+                    msg = (
+                        f"Unresolved many-to-many relation {model.__name__}.{name}. "
+                        "Initialise Tortoise first."
+                    )
+                    raise InvalidMigrationError(msg)
+                managed = relation.through not in registered_tables
+                if managed and relation.through in managed_tables:
+                    msg = (
+                        "Multiple declarations of implicit through table "
+                        f"{relation.through!r}; use a registered through model."
+                    )
+                    raise InvalidMigrationError(msg)
+                if managed:
+                    managed_tables.add(relation.through)
+                if relation.forward_key == relation.backward_key:
+                    msg = (
+                        f"Many-to-many relation {model.__name__}.{name} "
+                        "requires distinct through keys."
+                    )
+                    raise InvalidMigrationError(msg)
+                if (
+                    relation.through_schema
+                    or relation.through != relation.through.lower()
+                ):
+                    msg = (
+                        "Unsupported schema-qualified or mixed-case implicit "
+                        f"through table {relation.through!r}."
+                    )
+                    raise InvalidMigrationError(msg)
+                state = ManyToManyState(
+                    owner_table=meta.db_table,
+                    name=name,
+                    related_table=relation.related_model._meta.db_table,  # noqa: SLF001
+                    through=relation.through,
+                    backward_key=relation.backward_key,
+                    forward_key=relation.forward_key,
+                    backward_field=_association_target(model),
+                    forward_field=_association_target(relation.related_model),
+                    related_name=relation.related_name,
+                    unique=relation.unique,
+                    db_constraint=relation.db_constraint,
+                    on_delete=normalize_on_delete(relation.on_delete) or "CASCADE",
+                    managed=managed,
+                )
+                relationships[state.key] = state
+    return relationships
 
 
 def extract_project_state(
@@ -599,5 +686,9 @@ def extract_project_state(
                 extensions[extension.name] = extension
     return ProjectState(
         model_states=model_states,
+        many_to_many=_extract_many_to_many(
+            apps,
+            {ms.db_table for ms in model_states.values()},
+        ),
         extensions=[extensions[name] for name in sorted(extensions)],
     )

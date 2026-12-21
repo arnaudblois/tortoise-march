@@ -5,12 +5,19 @@ import textwrap
 
 from tortoise import Tortoise, fields
 from tortoise.contrib.test import tortoise_test_context
+from tortoise.fields.db_defaults import Now
 from tortoise.models import Model
 
 from tortoisemarch.constraints import FieldRef, RawSQL
 from tortoisemarch.extensions import PostgresExtension
-from tortoisemarch.extractor import extract_project_state
-from tortoisemarch.model_state import ConstraintState, IndexState, ProjectState
+from tortoisemarch.extractor import extract_field_state, extract_project_state
+from tortoisemarch.model_state import (
+    ConstraintState,
+    FieldState,
+    IndexState,
+    ProjectState,
+)
+from tortoisemarch.schema_filtering import compact_opts_for_code
 
 
 class PrimaryKeyField(fields.UUIDField):
@@ -442,3 +449,61 @@ def test_extract_model_state_reads_expression_nodes_in_tortoisemarch_constraints
         ]
     finally:
         sys.path.remove(str(tmp_path))
+
+
+def test_field_schema_metadata_survives_compaction():
+    """Explicit generation and falsey defaults survive migration code generation."""
+
+    class CustomBigInt(fields.BigIntField):
+        pass
+
+    class EncryptedText(fields.TextField):
+        pass
+
+    examples = [
+        (CustomBigInt(), "BigIntField", None, {"kind": "none"}),
+        (
+            fields.SmallIntField(primary_key=True),
+            "SmallIntField",
+            True,
+            {"kind": "none"},
+        ),
+        (
+            fields.IntField(primary_key=True, generated=False),
+            "IntField",
+            False,
+            {"kind": "none"},
+        ),
+        (
+            fields.IntField(db_default=0),
+            "IntField",
+            None,
+            {"kind": "literal", "value": 0},
+        ),
+        (
+            fields.BooleanField(db_default=False),
+            "BooleanField",
+            None,
+            {"kind": "literal", "value": False},
+        ),
+        (
+            EncryptedText(db_default=""),
+            "TextField",
+            None,
+            {"kind": "literal", "value": ""},
+        ),
+        (
+            fields.DatetimeField(db_default=Now()),
+            "DatetimeField",
+            None,
+            {"kind": "sql", "value": "CURRENT_TIMESTAMP"},
+        ),
+    ]
+    for field, kind, generated, db_default in examples:
+        state = extract_field_state("example", field)
+        replayed = FieldState("example", kind, **compact_opts_for_code(state.options))
+        assert state.field_type == kind
+        assert replayed.generated is generated
+        assert replayed.db_default == db_default
+    assert extract_field_state("when", fields.TimeField(auto_now_add=True)).auto_now_add
+    assert extract_field_state("when", fields.DatetimeField(auto_now=True)).auto_now

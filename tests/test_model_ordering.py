@@ -4,7 +4,11 @@ Verifies that CreateModel and RemoveModel operations respect foreign key
 dependencies, including multi-level graphs and cycle detection.
 """
 
+from graphlib import CycleError, TopologicalSorter
+
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from tortoisemarch.differ import diff_states
 from tortoisemarch.exceptions import InvalidMigrationError
@@ -46,6 +50,50 @@ def _model(
     if fk_name and fk_table:
         fields[fk_name.lower()] = _fk(fk_name, fk_table)
     return ModelState(name=name, db_table=table, field_states=fields)
+
+
+@st.composite
+def _foreign_keys(draw):
+    """Vary declaration order, fan-out, self references and enforcement."""
+    names = draw(st.lists(st.sampled_from(list("ABCDEFGH")), min_size=1, unique=True))
+    return {
+        name: draw(st.dictionaries(st.sampled_from(names), st.booleans(), max_size=3))
+        for name in names
+    }
+
+
+@given(_foreign_keys())
+def test_dependency_order_and_cycles_match_python_graphlib(graph):
+    """An independent graph algorithm decides whether an ordering is possible."""
+    models = {}
+    dependencies = {}
+    for name, targets in graph.items():
+        model = _model(name, name.lower())
+        dependencies[name] = set()
+        for target, enforced in targets.items():
+            fk = _fk(f"link_{target.lower()}", target.lower())
+            fk.db_constraint = enforced
+            model.field_states[fk.name] = fk
+            # A table can reference itself in its own CREATE TABLE statement.
+            if enforced and target != name:
+                dependencies[name].add(target)
+        models[name] = model
+
+    empty, project = ProjectState(), ProjectState(models)
+    try:
+        TopologicalSorter(dependencies).prepare()
+    except CycleError:
+        with pytest.raises(InvalidMigrationError, match="dependency cycle"):
+            diff_states(empty, project)
+        return
+
+    creates = diff_states(empty, project)
+    assert creates == diff_states(empty, _ps(*reversed(models.values())))
+    order = [op.name for op in creates]
+    assert sorted(order) == sorted(graph)
+    for name, parents in dependencies.items():
+        assert all(order.index(parent) < order.index(name) for parent in parents)
+    assert [op.name for op in diff_states(project, empty)] == order[::-1]
 
 
 def test_create_model_ordering_respects_fk_dependencies():

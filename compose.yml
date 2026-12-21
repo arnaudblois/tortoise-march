@@ -5,5 +5,10 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: test
       POSTGRES_DB: testdb
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "testdb"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
     ports:
       - "5445:5432"

@@ -1,4 +1,4 @@
-"""Test that operations are correctly updating the ProjectSState."""
+"""Test how operations render SQL and update ProjectState."""
 
 from enum import Enum
 
@@ -752,6 +752,25 @@ async def test_remove_constraint_rollback_uses_fk_hints_and_custom_column_map():
     assert rollback_sql == [
         'ALTER TABLE "booking" ADD CONSTRAINT "booking_practitioner_slot_uniq" '
         'UNIQUE ("practitioner_id", "slot_key");',
+    ]
+
+
+async def test_old_unnamed_constraint_rollback_uses_the_name_actually_created():
+    """Old files could save an author_id name hint while emitting author in SQL."""
+    add = AddConstraint(
+        model_name="Book",
+        db_table="book",
+        constraint=ConstraintState(kind="unique", columns=("author", "title")),
+        name="book_author_id_title_uniq",
+        fk_fields=("author",),
+    )
+    editor = PostgresSchemaEditor()
+    assert await add.to_sql(None, editor) == [
+        'ALTER TABLE "book" ADD CONSTRAINT "book_author_title_uniq" '
+        'UNIQUE ("author_id", "title");',
+    ]
+    assert await add.to_sql_unapply(None, editor) == [
+        'ALTER TABLE "book" DROP CONSTRAINT IF EXISTS "book_author_title_uniq";',
     ]
 
 

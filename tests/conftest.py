@@ -1,41 +1,36 @@
-"""Configuration script for Pytest."""
+"""Keep model imports fresh and isolate tests that need a real PostgreSQL server."""
 
+import os
 import sys
 
+import asyncpg
 import pytest
 from tortoise import Tortoise
 
-DATABASE_URL = "postgres://postgres:test@localhost:5445/testdb"
-
-
-async def _drop_schema():
-    """Drop and recreate the public schema to ensure a clean DB."""
-    await Tortoise.init(
-        config={
-            "connections": {"default": DATABASE_URL},
-            # We use a real module because Tortoise 1.1.2 rejects empty model lists.
-            "apps": {
-                "models": {"models": ["tests.models"], "default_connection": "default"},
-            },
-        },
-    )
-    conn = Tortoise.get_connection("default")
-    await conn.execute_script("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-    await Tortoise.close_connections()
+# Never use an application's DATABASE_URL here. Integration tests reset public.
+DATABASE_URL = os.environ.get(
+    "TORTOISEMARCH_TEST_DATABASE_URL",
+    "postgres://postgres:test@localhost:5445/testdb",
+)
 
 
 @pytest.fixture(autouse=True)
-async def reset_tortoise():
-    """Clean Tortoise state and DB between tests."""
-    # Drop schema
-    await _drop_schema()
+async def reset_tortoise(request):
+    """Allow unit tests to run offline and give each integration test a clean DB."""
+    if request.node.get_closest_marker("postgres"):
+        conn = await asyncpg.connect(DATABASE_URL)
+        try:
+            await conn.execute(
+                "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
+            )
+        finally:
+            await conn.close()
 
-    # Clear sys.modules caches of temp models
-    for key in list(sys.modules.keys()):
-        if key.startswith("models"):
+    # Tests generate several different packages with the same import name.
+    for key in list(sys.modules):
+        if key == "models" or key.startswith("models."):
             del sys.modules[key]
 
     yield
 
-    # Safety close
     await Tortoise.close_connections()

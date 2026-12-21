@@ -12,10 +12,14 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [16, 19]
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         ports:
           - 5445:5432
         env:
@@ -29,7 +33,7 @@ jobs:
           --health-retries=10
 
     env:
-      DATABASE_URL: postgres://postgres:test@localhost:5445/testdb
+      TORTOISEMARCH_TEST_DATABASE_URL: postgres://postgres:test@localhost:5445/testdb
 
     steps:
       - uses: actions/checkout@v5
@@ -39,6 +43,12 @@ jobs:
         with:
           python-version: "3.13"
           with-groups: "dev"
+
+      - name: Lint source and tests
+        run: poetry run ruff check src tests
+
+      - name: Check formatting
+        run: poetry run black --check src tests
 
       - name: Run tests
         run: poetry run pytest -q

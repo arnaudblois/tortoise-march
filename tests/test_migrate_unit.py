@@ -15,6 +15,7 @@ from tortoisemarch.exceptions import (
 )
 from tortoisemarch.extensions import PostgresExtension
 from tortoisemarch.migrate import (
+    _format_db_target,
     migrate,
     plan_route,
     resolve_target_name,
@@ -415,3 +416,19 @@ async def test_unapply_sql_for_alter_field():
         'ALTER TABLE "foo" DROP COLUMN IF EXISTS "bar";',
         'DROP TABLE IF EXISTS "foo";',
     ]
+
+
+def test_connection_error_target_omits_secrets():
+    """Neither URL credentials nor query parameters belong in CLI errors."""
+    url = "postgres://user:secret@localhost:5555/app?password=other"
+    credentials = {
+        "password": "other",
+        "host": "localhost",
+        "port": 5555,
+        "database": "app",
+    }
+    for default in (url, credentials, {"credentials": credentials}):
+        assert (
+            _format_db_target({"connections": {"default": default}})
+            == "localhost:5555/app"
+        )

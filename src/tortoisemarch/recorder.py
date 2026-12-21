@@ -46,6 +46,16 @@ class MigrationRecorder:
     # --------------------------- DDL ----------------------------
 
     @classmethod
+    async def exists(cls) -> bool:
+        """Check the active search path without running DDL during SQL preview."""
+        conn = Tortoise.get_connection("default")
+        rows = await conn.execute_query_dict(
+            "SELECT to_regclass($1) IS NOT NULL AS present;",
+            [cls.TABLE_NAME],
+        )
+        return rows[0]["present"]
+
+    @classmethod
     async def ensure_table(cls) -> None:
         """Create the registry table if it does not already exist.
 

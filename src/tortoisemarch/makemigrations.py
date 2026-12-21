@@ -1,21 +1,11 @@
-"""Generate migration files by diffing current models against migration state.
+"""Generate a migration by comparing replayed history with registered models.
 
-Workflow:
-1) Load config (Tortoise ORM settings + migrations location).
-2) Sanity-check existing migration filenames for numeric conflicts.
-3) If --empty was requested, write a data-migration stub and exit.
-4) Build `old_state` by replaying all migrations; build `new_state` from
-   the live Tortoise apps registry; diff them into operations.
-5) Write a new numbered migration if there are operations; otherwise print
-   “No changes detected.”
-
-Notes:
-- Confirmed renames can be passed via `rename_map` to avoid add/remove churn.
-
+Generation is offline. The CLI initializes the ORM against in-memory SQLite to
+resolve relation metadata, while the schema editor emits PostgreSQL operations.
+A live database may have fewer applied migrations than the files on disk.
 """
 
 import copy
-import re
 from pathlib import Path
 from typing import Any
 
@@ -25,31 +15,40 @@ from tortoise.exceptions import ConfigurationError
 
 from tortoisemarch.conf import resolve_runtime_config
 from tortoisemarch.constraints import FieldRef
+from tortoisemarch.database_defaults import needs_temporary_default
 from tortoisemarch.differ import diff_states, score_candidate
 from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.extractor import extract_project_state
 from tortoisemarch.loader import load_migration_state
-from tortoisemarch.model_state import ConstraintKind, ProjectState
-from tortoisemarch.operations import AddField, AlterField, CreateModel, RenameModel
-from tortoisemarch.schema_filtering import FK_TYPES
+from tortoisemarch.model_state import ConstraintKind, ManyToManyState, ProjectState
+from tortoisemarch.operations import (
+    AddField,
+    AlterField,
+    AlterManyToMany,
+    CreateModel,
+    RenameField,
+    RenameModel,
+)
+from tortoisemarch.schema_editor import PostgresSchemaEditor
+from tortoisemarch.schema_filtering import (
+    FK_TYPES,
+    INTEGER_RANK,
+    supports_type_change,
+    uses_explicit_field_options,
+)
 from tortoisemarch.writer import preview_migration_filename, write_migration
-
-# Matches files like "0001_initial.py" and captures the number as group(1)
-_MIGRATION_RE = re.compile(r"^(\d{4})_.*\.py$")
 
 
 def _has_db_initialisable_default(opts: dict[str, Any]) -> bool:
-    """Return True if the field has a default that the database can apply directly.
-
-    `db_default` is always accepted. Literal `default` values are accepted.
-    `None` and callable defaults (sentinel `"python_callable"`) are rejected.
-    """
-    if "db_default" in opts and opts["db_default"] is not None:
-        return True
-    if "default" not in opts:
-        return False
-    default = opts["default"]
-    return default not in (None, "python_callable")
+    """Check that ADD COLUMN can supply a non-NULL value for existing rows."""
+    db_default = opts.get("db_default")
+    if isinstance(db_default, dict):
+        return db_default.get("value") is not None or needs_temporary_default(opts)
+    # Legacy operations put SQL literals and expressions in the default slot.
+    return db_default is not None or opts.get("default") not in (
+        None,
+        "python_callable",
+    )
 
 
 def _model_allowed_schema_names(model_state) -> tuple[set[str], set[str]]:
@@ -57,13 +56,10 @@ def _model_allowed_schema_names(model_state) -> tuple[set[str], set[str]]:
     logical_names = {fs.name.lower() for fs in model_state.field_states.values()}
     physical_names: set[str] = set()
     for field_state in model_state.field_states.values():
-        db_column = field_state.options.get("db_column")
+        db_column = field_state.db_column
         column_name = str(db_column).lower() if db_column else field_state.name.lower()
         physical_names.add(column_name)
-        if (
-            field_state.field_type in FK_TYPES
-            or field_state.field_type == "OneToOneFieldInstance"
-        ):
+        if field_state.field_type in FK_TYPES:
             physical_names.add(f"{field_state.name.lower()}_id")
     return logical_names, physical_names
 
@@ -90,6 +86,15 @@ def _validate_index_columns(state: ProjectState) -> None:
         logical_names, physical_names = _model_allowed_schema_names(ms)
 
         for index in ms.indexes:
+            # CreateIndex currently persists only names, columns and uniqueness.
+            # Discarding a predicate would silently index a different set of rows.
+            if index.index_type or index.extra:
+                msg = (
+                    f"Unsupported index on {ms.name} {index.columns!r}. "
+                    "Only plain field indexes without a custom method or "
+                    "predicate can be generated."
+                )
+                raise InvalidMigrationError(msg)
             _append_unknown_columns(
                 problems,
                 model_name=ms.name,
@@ -131,50 +136,34 @@ def _validate_index_columns(state: ProjectState) -> None:
         raise InvalidMigrationError(msg)
 
 
-def _validate_non_nullable_adds_and_warn_alters(  # noqa: C901, PLR0912
-    operations: list[Any],
-) -> None:
-    """Guard unsafe non-nullable schema changes during migration generation.
-
-    - Adding a non-nullable field without a DB-level default to an existing table
-      is forbidden and raises `InvalidMigrationError`.
-    - Making a nullable field non-nullable without a default prompts for
-      confirmation, as it requires a prior data backfill.
-    """
-    created_models: set[str] = set()
-    for op in operations:
-        if isinstance(op, CreateModel):
-            created_models.add(op.name)
-
-    problems_add: list[str] = []
-    risky_alters: list[str] = []
-
-    for op in operations:
-        if isinstance(op, AddField):
-            if op.model_name in created_models:
-                continue
-            opts = op.options
-            if opts.get("null") is True:
-                continue
-            if _has_db_initialisable_default(opts):
-                continue
-            problems_add.append(f"{op.model_name}.{op.field_name}")
-
-        elif isinstance(op, AlterField):
-            old_null = op.old_options.get("null")
-            new_null = op.new_options.get("null")
-            if old_null is True and new_null is False:
-                opts = op.new_options
-                if not _has_db_initialisable_default(opts):
-                    risky_alters.append(f"{op.model_name}.{op.field_name}")
+def _validate_non_nullable_adds_and_warn_alters(operations: list[Any]) -> None:
+    """Separate an ADD COLUMN backfill from a change to an existing column."""
+    created = {op.name for op in operations if isinstance(op, CreateModel)}
+    problems_add = [
+        f"{op.model_name}.{op.field_name}"
+        for op in operations
+        if isinstance(op, AddField)
+        and op.model_name not in created
+        and not op.options.get("null")
+        and not _has_db_initialisable_default(op.options)
+    ]
+    # A default only affects future writes. Even SET DEFAULT followed by SET
+    # NOT NULL would fail if existing rows still contained NULL.
+    risky_alters = [
+        f"{op.model_name}.{op.field_name}"
+        for op in operations
+        if isinstance(op, AlterField)
+        and op.old_options.get("null")
+        and op.new_options.get("null") is False
+    ]
 
     if problems_add:
         msg = (
             "Cannot generate migration:\n"
             "You added a non-nullable field without a default "
             "(cannot backfill existing rows).\n"
-            "Note: Python defaults (e.g. timezone.now) are not database defaults "
-            "and cannot backfill existing rows automatically.\n"
+            "Callable Python defaults (e.g. timezone.now) "
+            "cannot backfill existing rows automatically.\n"
             "Fix by adding a default or use this safe sequence:\n"
             "  1) Add the field as nullable.\n"
             "  2) Create a data migration to backfill it "
@@ -186,8 +175,8 @@ def _validate_non_nullable_adds_and_warn_alters(  # noqa: C901, PLR0912
 
     if risky_alters:
         click.echo(
-            "⚠️  About to make fields NOT NULL without a default.\n"
-            "Note: Python defaults (e.g. timezone.now) are not database defaults.\n"
+            "⚠️  About to make fields NOT NULL.\n"
+            "Defaults do not change existing NULL values.\n"
             "This is allowed only if you backfill NULL values first "
             "(typically via a data migration / RunPython).\n\n"
             "Affected fields:\n  - " + "\n  - ".join(risky_alters),
@@ -211,82 +200,101 @@ def _normalize_alter_options(opts: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def _is_supported_type_change(
-    old_type: str | None,
-    new_type: str | None,
-) -> bool:
-    """Return True if a type change is explicitly supported."""
-    if not old_type or not new_type:
-        return False
-    if old_type == new_type:
-        return True
-    int_rank = {"SmallIntField": 0, "IntField": 1, "BigIntField": 2}
-    if old_type in int_rank and new_type in int_rank:
-        return int_rank[new_type] > int_rank[old_type]
-    # We allow widening from bounded VARCHAR to unbounded TEXT, but not the
-    # reverse. Narrowing back to CharField may truncate data and needs a custom
-    # migration where we can make that decision explicitly.
-    return old_type == "CharField" and new_type in {"CharField", "TextField"}
-
-
-def _validate_safe_alters(operations: list[Any]) -> None:  # noqa: C901, PLR0912
-    """Reject AlterField ops that change unsupported schema attributes."""
-    relation_types = {"ForeignKeyFieldInstance", "OneToOneFieldInstance"}
-    related_table_renames: set[tuple[str | None, str | None]] = set()
+def _collect_column_renames(operations: list[Any]) -> set[tuple[str, str, str]]:
+    """Collect physical column renames used when validating FK target changes."""
+    column_renames = set()
     for op in operations:
-        if isinstance(op, RenameModel):
-            related_table_renames.add((op.old_db_table, op.new_db_table))
+        if isinstance(op, AlterField):
+            old_column = op.old_options.get("db_column") or op.field_name
+            new_column = op.new_options.get("db_column") or op.new_name or op.field_name
+            if old_column != new_column:
+                column_renames.add((op.db_table, old_column, new_column))
+        elif isinstance(op, RenameField):
+            column_renames.add(
+                (
+                    op.db_table,
+                    op.old_db_column or op.old_name,
+                    op.new_db_column or op.new_name,
+                ),
+            )
+    return column_renames
+
+
+def _unsupported_alter_options(
+    op: AlterField,
+    table_renames: set[tuple[str, str]],
+    column_renames: set[tuple[str, str, str]],
+) -> set[str]:
+    """Return changes the SQL renderer cannot safely perform in one step."""
+    old = _normalize_alter_options(op.old_options)
+    new = _normalize_alter_options(op.new_options)
+    changed = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
+    # Some metadata only affects the historical ORM. The schema editor handles
+    # the remaining common column flags directly.
+    unsupported = changed - {
+        "auto_now",
+        "auto_now_add",
+        "related_model",
+        "default_callable",
+        "null",
+        "default",
+        "db_default",
+        "index",
+        "unique",
+    }
+    old_type, new_type = old.get("type"), new.get("type")
+    if supports_type_change(old_type, new_type):
+        unsupported.discard("type")
+        if old_type == "CharField":
+            unsupported.discard("max_length")
+        if (
+            old_type in INTEGER_RANK
+            and old.get("primary_key")
+            and new.get("primary_key")
+        ):
+            unsupported.discard("generated")
+
+    if (old.get("related_table"), new.get("related_table")) in table_renames:
+        unsupported.discard("related_table")
+    if op.new_name or uses_explicit_field_options(old, new):
+        unsupported.discard("db_column")
+
+    if old_type == new_type and old_type in FK_TYPES:
+        unsupported -= {"db_constraint", "on_delete"}
+        target = (
+            new.get("related_table"),
+            old.get("referenced_column") or old.get("to_field"),
+            new.get("referenced_column") or new.get("to_field"),
+        )
+        # PostgreSQL follows a target-column rename automatically. Rebuilding
+        # the FK at the same time would depend on which table is altered first.
+        rebuild = op.new_name or changed & {"db_constraint", "on_delete", "db_column"}
+        if target in column_renames and not rebuild:
+            unsupported -= {"referenced_column", "to_field"}
+    return unsupported
+
+
+def _validate_safe_alters(operations: list[Any]) -> None:
+    """Reject alterations requiring a custom migration before writing a file."""
+    related_table_renames = {
+        (op.old_db_table, op.new_db_table)
+        for op in operations
+        if isinstance(op, RenameModel)
+    }
+
+    column_renames = _collect_column_renames(operations)
 
     problems: list[str] = []
     for op in operations:
+        if isinstance(op, AlterManyToMany):
+            PostgresSchemaEditor().sql_alter_many_to_many(
+                ManyToManyState.from_dict(op.old_relationship),
+                ManyToManyState.from_dict(op.new_relationship),
+            )
         if not isinstance(op, AlterField):
             continue
 
-        old_opts = _normalize_alter_options(op.old_options)
-        new_opts = _normalize_alter_options(op.new_options)
-
-        diffs = {
-            key
-            for key in set(old_opts) | set(new_opts)
-            if old_opts.get(key) != new_opts.get(key)
-        }
-
-        if not diffs:
-            continue
-
-        # Allowed no-op metadata changes.
-        diffs -= {"auto_now", "auto_now_add", "related_model"}
-
-        old_type = old_opts.get("type")
-        new_type = new_opts.get("type")
-
-        if "type" in diffs and _is_supported_type_change(old_type, new_type):
-            diffs.remove("type")
-
-        if "max_length" in diffs and (
-            old_type == new_type == "CharField"
-            or (old_type == "CharField" and new_type == "TextField")
-        ):
-            diffs.remove("max_length")
-
-        if "related_table" in diffs:
-            pair = (old_opts.get("related_table"), new_opts.get("related_table"))
-            if pair in related_table_renames:
-                diffs.remove("related_table")
-
-        if "db_column" in diffs and op.new_name:
-            diffs.remove("db_column")
-
-        # Allowed schema changes handled by SchemaEditor.
-        diffs -= {"null", "default", "index", "unique"}
-
-        if (
-            diffs == {"on_delete"}
-            and old_type == new_type
-            and old_type in relation_types
-        ):
-            diffs.clear()
-
+        diffs = _unsupported_alter_options(op, related_table_renames, column_renames)
         if diffs:
             keys = ", ".join(sorted(diffs))
             problems.append(f"{op.model_name}.{op.field_name} ({keys})")
@@ -295,7 +303,7 @@ def _validate_safe_alters(operations: list[Any]) -> None:  # noqa: C901, PLR0912
         msg = (
             "Cannot generate migration:\n"
             "Unsupported AlterField changes detected. Use a custom "
-            "RunSQL/RunPython migration for these changes.\n\n"
+            "RunPython migration for these changes.\n\n"
             "Problems:\n  - " + "\n  - ".join(problems)
         )
         raise InvalidMigrationError(msg)
@@ -356,7 +364,9 @@ def _choose_renames_interactive(  # noqa: C901
     """
     rename_map: dict[str, dict[str, str]] = {}
 
-    for model_key in from_state.model_states.keys() & to_state.model_states.keys():
+    for model_key in sorted(
+        from_state.model_states.keys() & to_state.model_states.keys(),
+    ):
         old_fields = from_state.model_states[model_key].field_states
         new_fields = to_state.model_states[model_key].field_states
 
@@ -637,7 +647,8 @@ async def makemigrations(
         check_only: If True, error out if a migration would be written.
 
     Raises:
-        InvalidMigrationError: if conflicting migration numbers are found.
+        InvalidMigrationError: Invalid history or model changes, or a pending
+            migration when check_only is enabled.
 
     """
     # 1) Resolve configuration
@@ -645,7 +656,10 @@ async def makemigrations(
         tortoise_conf=tortoise_conf,
         location=location,
     )
-    location = _prepare_migrations_dir(location)
+    # Checks should also work on read-only checkouts and must leave an absent
+    # migration directory absent. Included histories are still required.
+    if not check_only:
+        location = _prepare_migrations_dir(location)
     tortoise_conf = _tortoise_conf_for_introspection(conf=tortoise_conf)
 
     # Init the Tortoise apps so extractor can see the models
@@ -663,7 +677,7 @@ async def makemigrations(
 
         # 3) Compute operations by diffing old vs new state
         old_state = load_migration_state(
-            migration_dir=location,
+            migration_dir=location if location.exists() else None,
             include_dirs=[(e["label"], e["path"]) for e in include_locations],
         )
         new_state = extract_project_state(apps=Tortoise.apps)

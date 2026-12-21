@@ -9,7 +9,7 @@ import hashlib
 import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from tortoisemarch.exceptions import NotReversibleMigrationError
@@ -23,14 +23,18 @@ from tortoisemarch.model_state import (
     ConstraintState,
     FieldState,
     IndexState,
+    ManyToManyState,
     ModelState,
     ProjectState,
 )
 from tortoisemarch.schema_filtering import (
+    FK_TYPES,
     _value_for_migration_code,
     column_sort_key,
     compact_opts_for_code,
     is_schema_field_type,
+    supports_type_change,
+    uses_explicit_field_options,
 )
 
 
@@ -73,28 +77,7 @@ def _normalize_type_key_for_code(opts: dict[str, Any]) -> dict[str, Any]:
 
 def _field_type_from_options(options: dict[str, Any]) -> str | None:
     """Return the abstract field type encoded in an AlterField payload."""
-    field_type = options.get("type")
-    if field_type is None:
-        return None
-    return str(field_type)
-
-
-def _alter_field_type_change_supported(
-    old_options: dict[str, Any],
-    new_options: dict[str, Any],
-) -> bool:
-    """Return whether the schema editor supports this type transition."""
-    old_type = _field_type_from_options(old_options)
-    new_type = _field_type_from_options(new_options)
-
-    if old_type is None or new_type is None or old_type == new_type:
-        return True
-
-    int_rank = {"SmallIntField": 0, "IntField": 1, "BigIntField": 2}
-    if old_type in int_rank and new_type in int_rank:
-        return int_rank[new_type] > int_rank[old_type]
-
-    return old_type == "CharField" and new_type == "TextField"
+    return options.get("type") or options.get("field_type")
 
 
 def _raise_if_reverse_type_change_unsupported(
@@ -102,11 +85,11 @@ def _raise_if_reverse_type_change_unsupported(
     new_options: dict[str, Any],
 ) -> None:
     """Refuse rollback when reversing the stored type transition is unsafe."""
-    if _alter_field_type_change_supported(new_options, old_options):
+    old_type = _field_type_from_options(old_options)
+    new_type = _field_type_from_options(new_options)
+    if not old_type or not new_type or supports_type_change(new_type, old_type):
         return
 
-    old_type = _field_type_from_options(old_options) or "<unknown>"
-    new_type = _field_type_from_options(new_options) or "<unknown>"
     msg = (
         "AlterField cannot be reversed automatically because the type change "
         f"from {old_type} to {new_type} is not supported in reverse."
@@ -127,7 +110,9 @@ def _prune_options_for_field_type(
     """
     pruned = dict(options)
     length_bound_types = {"CharField", "CharEnumField"}
-    if field_type not in length_bound_types:
+    if field_type not in length_bound_types and not (
+        field_type in FK_TYPES and pruned.get("referenced_type") == "CharField"
+    ):
         pruned.pop("max_length", None)
     return pruned
 
@@ -167,12 +152,75 @@ def _preserve_fk_metadata_for_on_delete_change(
         return old_changed, new_changed
 
     keep_keys = {"related_table", "to_field", "db_column", "referenced_type"}
-    for key in keep_keys:
+    for key in sorted(keep_keys):
         if key in old_source:
             old_changed[key] = old_source[key]
         if key in new_source:
             new_changed[key] = new_source[key]
     return old_changed, new_changed
+
+
+def _preserve_alter_context(
+    old_opts: dict,
+    new_opts: dict,
+    old_changed: dict,
+    new_changed: dict,
+    *,
+    new_name: str | None,
+) -> tuple[dict, dict]:
+    """Keep the physical context needed to replay and reverse modern alterations."""
+    context_keys = {"db_default", "generated", "db_column", "default"}
+    # UNIQUE suppresses a redundant non-unique index. Changing either flag
+    # requires the other flag on both sides, even if it did not itself change.
+    if new_name or {"db_column", "index", "unique"} & old_changed.keys():
+        context_keys.update({"unique", "index", "primary_key"})
+    if old_opts["type"] in FK_TYPES or new_opts["type"] in FK_TYPES:
+        context_keys.update(
+            {
+                "related_table",
+                "to_field",
+                "referenced_column",
+                "db_constraint",
+                "on_delete",
+                "referenced_type",
+            },
+        )
+    if old_opts.get("generated") or new_opts.get("generated"):
+        context_keys.add("primary_key")
+    for key in sorted(context_keys):
+        if key in old_opts or key in new_opts:
+            old_changed[key] = old_opts.get(key)
+            new_changed[key] = new_opts.get(key)
+    # None values explicitly clear old metadata during state replay.
+    old_changed = {
+        k: v
+        for k, v in old_changed.items()
+        if v is not None or new_changed.get(k) is not None
+    }
+    new_changed = {
+        k: v
+        for k, v in new_changed.items()
+        if v is not None or old_changed.get(k) is not None
+    }
+    return old_changed, new_changed
+
+
+def physical_fk_constraint_name(db_table: str, column_name: str) -> str:
+    """Derive PostgreSQL's implicit foreign-key name for a physical column."""
+    table = db_table.lower().encode("utf-8")
+    column = column_name.encode("utf-8")
+    table_length, column_length = len(table), len(column)
+    # PostgreSQL reserves bytes for the two underscores and the fkey suffix,
+    # shortening the longer component until the name fits NAMEDATALEN - 1.
+    available_bytes = 63 - len("__fkey")
+    while table_length + column_length > available_bytes:
+        if table_length > column_length:
+            table_length -= 1
+        else:
+            column_length -= 1
+    table_part = table[:table_length].decode("utf-8", errors="ignore")
+    column_part = column[:column_length].decode("utf-8", errors="ignore")
+    return f"{table_part}_{column_part}_fkey"
 
 
 def default_index_name(db_table: str, columns: tuple[str, ...], *, unique: bool) -> str:
@@ -497,11 +545,15 @@ class RenameModel(Operation):
         """Update ProjectState to reflect this model + table rename."""
         ms = state.model_states.pop(self.old_name)
 
+        index_names = dict(self.index_renames)
         state.model_states[self.new_name] = ModelState(
             name=self.new_name,
             db_table=self.new_db_table,
             field_states=ms.field_states,
-            indexes=list(ms.indexes),
+            indexes=[
+                replace(index, name=index_names.get(index.name, index.name))
+                for index in ms.indexes
+            ],
             constraints=list(ms.constraints),
             meta=dict(ms.meta),
         )
@@ -832,6 +884,18 @@ class AlterField(Operation):
             new_changed,
         )
 
+        # New-format alters carry unchanged physical context required for SQL
+        # and reverse execution. Legacy operations keep their compact format.
+        modern = uses_explicit_field_options(old_opts, new_opts)
+        if modern:
+            old_changed, new_changed = _preserve_alter_context(
+                old_opts,
+                new_opts,
+                old_changed,
+                new_changed,
+                new_name=self.new_name,
+            )
+
         # Never compact away 'type' (and keep max_length if CharField)
         def _compact(d: dict) -> dict:
             """Compact options while preserving required type metadata."""
@@ -840,8 +904,9 @@ class AlterField(Operation):
                 keep.add("max_length")
             return {k: v for k, v in d.items() if (v is not None) or (k in keep)}
 
-        old_changed = _compact(old_changed)
-        new_changed = _compact(new_changed)
+        if not modern:
+            old_changed = _compact(old_changed)
+            new_changed = _compact(new_changed)
         base = (
             f"AlterField(model_name={self.model_name!r}, "
             f"db_table={self.db_table!r}, "
@@ -1078,27 +1143,20 @@ class RemoveIndex(Operation):
     def mutate_state(self, state: ProjectState) -> None:
         """Remove index metadata from the in-memory state."""
         model = state.model_states[self.model_name]
-        target_name = self.name
-        target_cols = tuple(self.columns or ())
+        # DROP INDEX targets a name. Two named indexes can have identical
+        # columns, so removing by shape as well would erase a surviving index.
         model.indexes = [
             index
             for index in model.indexes
-            if not (
-                (
-                    index.name
-                    or default_index_name(
-                        self.db_table,
-                        index.columns,
-                        unique=index.unique,
-                    )
-                )
-                == target_name
-                or (
-                    bool(self.columns)
-                    and index.columns == target_cols
-                    and index.unique == self.unique
+            if (
+                index.name
+                or default_index_name(
+                    self.db_table,
+                    index.columns,
+                    unique=index.unique,
                 )
             )
+            != self.name
         ]
 
     def to_code(self) -> str:
@@ -1147,11 +1205,11 @@ class AddConstraint(Operation):
         )
 
     async def unapply(self, conn, schema_editor) -> None:
-        """Drop the created constraint."""
+        """Drop the name used by CREATE, even in old files with a stale name hint."""
         await schema_editor.drop_constraint(
             conn,
             db_table=self.db_table,
-            name=self.name,
+            name=constraint_db_name(self.db_table, self.constraint),
         )
 
     async def to_sql(self, conn, schema_editor) -> list[str]:
@@ -1172,7 +1230,7 @@ class AddConstraint(Operation):
         return [
             schema_editor.sql_drop_constraint(
                 db_table=self.db_table,
-                name=self.name,
+                name=constraint_db_name(self.db_table, self.constraint),
             ),
         ]
 
@@ -1228,11 +1286,11 @@ class RemoveConstraint(Operation):
         )
 
     async def unapply(self, conn, schema_editor) -> None:
-        """Recreate the removed constraint."""
+        """Restore the old name before a preceding table rename is reversed."""
         await schema_editor.add_constraint(
             conn,
             db_table=self.db_table,
-            constraint=self.constraint,
+            constraint=replace(self.constraint, name=self.name),
             field_column_map=self.field_column_map or None,
             fk_fields=self.fk_fields or None,
         )
@@ -1253,7 +1311,7 @@ class RemoveConstraint(Operation):
         return [
             schema_editor.sql_add_constraint(
                 db_table=self.db_table,
-                constraint=self.constraint,
+                constraint=replace(self.constraint, name=self.name),
                 field_column_map=self.field_column_map or None,
                 fk_fields=self.fk_fields or None,
             ),
@@ -1286,7 +1344,11 @@ class RemoveConstraint(Operation):
 
 @dataclass
 class RenameConstraint(Operation):
-    """Rename a model-level constraint while preserving its semantics."""
+    """Update a constraint's name or logical references without rebuilding it.
+
+    Equal SQL names mean that only the historical definition changes. Asking
+    PostgreSQL to rename a constraint to itself can cause a name collision.
+    """
 
     model_name: str
     db_table: str
@@ -1301,6 +1363,8 @@ class RenameConstraint(Operation):
 
     async def apply(self, conn, schema_editor) -> None:
         """Rename the constraint on the table."""
+        if self.old_name == self.new_name:
+            return
         await schema_editor.rename_constraint(
             conn,
             db_table=self.db_table,
@@ -1310,6 +1374,8 @@ class RenameConstraint(Operation):
 
     async def unapply(self, conn, schema_editor) -> None:
         """Undo the constraint rename."""
+        if self.old_name == self.new_name:
+            return
         await schema_editor.rename_constraint(
             conn,
             db_table=self.db_table,
@@ -1320,6 +1386,8 @@ class RenameConstraint(Operation):
     async def to_sql(self, conn, schema_editor) -> list[str]:
         """Return SQL to rename the constraint."""
         _ = conn
+        if self.old_name == self.new_name:
+            return []
         return [
             schema_editor.sql_rename_constraint(
                 db_table=self.db_table,
@@ -1331,6 +1399,8 @@ class RenameConstraint(Operation):
     async def to_sql_unapply(self, conn, schema_editor) -> list[str]:
         """Return SQL to rename the constraint back."""
         _ = conn
+        if self.old_name == self.new_name:
+            return []
         return [
             schema_editor.sql_rename_constraint(
                 db_table=self.db_table,
@@ -1363,6 +1433,159 @@ class RenameConstraint(Operation):
             f"new_name={self.new_name!r}, "
             f"old_constraint={self.old_constraint.to_code()}, "
             f"new_constraint={self.new_constraint.to_code()})"
+        )
+
+
+@dataclass
+class CreateManyToMany(Operation):
+    """Record a relation and create its implicit table if March owns it."""
+
+    relationship: dict[str, Any]
+    adopt_existing: bool = False
+
+    async def apply(self, conn, schema_editor) -> None:
+        """Execute the forward association-table statements."""
+        statements = await self.to_sql(conn, schema_editor)
+        await schema_editor.execute_statements(conn, statements)
+
+    async def unapply(self, conn, schema_editor) -> None:
+        """Execute the reverse association-table statements."""
+        statements = await self.to_sql_unapply(conn, schema_editor)
+        await schema_editor.execute_statements(conn, statements)
+
+    async def to_sql(self, conn, schema_editor) -> list[str]:
+        """Render the forward SQL for this relationship."""
+        _ = conn
+        relation = ManyToManyState.from_dict(self.relationship)
+        if not relation.managed:
+            return []
+        if self.adopt_existing:
+            return [schema_editor.sql_assert_many_to_many_exists(relation)]
+        statements = [
+            schema_editor.sql_create_model(relation.through, relation.columns()),
+        ]
+        if relation.unique:
+            statements.append(
+                schema_editor.sql_create_index(
+                    relation.through,
+                    default_index_name(
+                        relation.through,
+                        (relation.backward_key, relation.forward_key),
+                        unique=True,
+                    ),
+                    (relation.backward_key, relation.forward_key),
+                    unique=True,
+                ),
+            )
+        return statements
+
+    async def to_sql_unapply(self, conn, schema_editor) -> list[str]:
+        """Render reverse SQL or raise for irreversible changes."""
+        _ = conn, schema_editor
+        relation = ManyToManyState.from_dict(self.relationship)
+        if not relation.managed or self.adopt_existing:
+            return []
+        return [schema_editor.sql_drop_model(relation.through)]
+
+    def mutate_state(self, state: ProjectState) -> None:
+        """Update the tracked relationship state."""
+        relation = ManyToManyState.from_dict(self.relationship)
+        state.many_to_many[relation.key] = relation
+
+    def to_code(self) -> str:
+        """Render the operation as replayable migration code."""
+        return (
+            f"CreateManyToMany(relationship={self.relationship!r}, "
+            f"adopt_existing={self.adopt_existing!r})"
+        )
+
+
+@dataclass
+class RemoveManyToMany(Operation):
+    """Remove a relationship and its owned table (if implicit)."""
+
+    relationship: dict[str, Any]
+
+    async def apply(self, conn, schema_editor) -> None:
+        """Execute the forward association-table statements."""
+        statements = await self.to_sql(conn, schema_editor)
+        await schema_editor.execute_statements(conn, statements)
+
+    async def unapply(self, conn, schema_editor) -> None:
+        """Refuse to recreate a discarded implicit association table."""
+        await self.to_sql_unapply(conn, schema_editor)
+
+    async def to_sql(self, conn, schema_editor) -> list[str]:
+        """Render the forward SQL for this relationship."""
+        _ = conn
+        relation = ManyToManyState.from_dict(self.relationship)
+        return (
+            [schema_editor.sql_drop_model(relation.through)] if relation.managed else []
+        )
+
+    async def to_sql_unapply(self, conn, schema_editor) -> list[str]:
+        """Render reverse SQL or raise for irreversible changes."""
+        _ = conn, schema_editor
+        if self.relationship.get("managed", True):
+            msg = "Removing an implicit many-to-many table discards association data."
+            raise NotReversibleMigrationError(msg)
+        return []
+
+    def mutate_state(self, state: ProjectState) -> None:
+        """Update the tracked relationship state."""
+        relation = ManyToManyState.from_dict(self.relationship)
+        state.many_to_many.pop(relation.key)
+
+    def to_code(self) -> str:
+        """Render the operation as replayable migration code."""
+        return f"RemoveManyToMany(relationship={self.relationship!r})"
+
+
+@dataclass
+class AlterManyToMany(Operation):
+    """Change a through table or relation metadata while retaining its rows."""
+
+    old_relationship: dict[str, Any]
+    new_relationship: dict[str, Any]
+
+    async def apply(self, conn, schema_editor) -> None:
+        """Execute the forward association-table statements."""
+        statements = await self.to_sql(conn, schema_editor)
+        await schema_editor.execute_statements(conn, statements)
+
+    async def unapply(self, conn, schema_editor) -> None:
+        """Execute the reverse association-table statements."""
+        statements = await self.to_sql_unapply(conn, schema_editor)
+        await schema_editor.execute_statements(conn, statements)
+
+    async def to_sql(self, conn, schema_editor) -> list[str]:
+        """Render the forward SQL for this relationship."""
+        _ = conn
+        return schema_editor.sql_alter_many_to_many(
+            ManyToManyState.from_dict(self.old_relationship),
+            ManyToManyState.from_dict(self.new_relationship),
+        )
+
+    async def to_sql_unapply(self, conn, schema_editor) -> list[str]:
+        """Render reverse SQL or raise for irreversible changes."""
+        _ = conn, schema_editor
+        return schema_editor.sql_alter_many_to_many(
+            ManyToManyState.from_dict(self.new_relationship),
+            ManyToManyState.from_dict(self.old_relationship),
+        )
+
+    def mutate_state(self, state: ProjectState) -> None:
+        """Update the tracked relationship state."""
+        old = ManyToManyState.from_dict(self.old_relationship)
+        new = ManyToManyState.from_dict(self.new_relationship)
+        state.many_to_many.pop(old.key)
+        state.many_to_many[new.key] = new
+
+    def to_code(self) -> str:
+        """Render the operation as replayable migration code."""
+        return (
+            f"AlterManyToMany(old_relationship={self.old_relationship!r}, "
+            f"new_relationship={self.new_relationship!r})"
         )
 
 

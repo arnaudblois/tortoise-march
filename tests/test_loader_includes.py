@@ -1,5 +1,7 @@
 """Tests for loading migrations with included directories."""
 
+import os
+import py_compile
 from pathlib import Path
 from textwrap import dedent
 
@@ -79,3 +81,17 @@ def test_load_migration_state_rejects_duplicate_numbers_in_include_dir(
             migration_dir=main_dir,
             include_dirs=[("lib", include_dir)],
         )
+
+
+def test_replay_reads_source_despite_matching_bytecode_timestamp(tmp_path):
+    """Even a same-size edit within one second must invalidate the old migration."""
+    path = tmp_path / "0001_create.py"
+    _write_migration(path, "Foo", "foo")
+    timestamp = path.stat().st_mtime
+    py_compile.compile(
+        str(path),
+        invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+    )
+    _write_migration(path, "Bar", "bar")
+    os.utime(path, (timestamp, timestamp))
+    assert list(load_migration_state(tmp_path).model_states) == ["Bar"]

@@ -1,7 +1,7 @@
 """Write migration files with sequential numbering (0001, 0002, ...).
 
 Each filename is "<NNNN>_<slug>.py". We auto-detect the next number by scanning
-the migrations directory. Files are Black-formatted if Black is available.
+the migrations directory. Files are formatted with Black.
 """
 
 import re
@@ -35,6 +35,9 @@ def _auto_name(operations: list, number: int) -> str:  # noqa: C901, PLR0912
         "CreateModel": 0,
         "RemoveModel": 0,
         "RenameModel": 0,
+        "CreateManyToMany": 0,
+        "RemoveManyToMany": 0,
+        "AlterManyToMany": 1,
         "AddField": 1,
         "RemoveField": 1,
         "AlterField": 1,
@@ -66,6 +69,12 @@ def _auto_name(operations: list, number: int) -> str:  # noqa: C901, PLR0912
             parts.append(f"removeextension_{_safe_fragment(op.extension.name)}")
         elif cname == "RemoveModel":
             parts.append(f"remove_{_safe_fragment(op.name)}")
+        elif cname in {"CreateManyToMany", "RemoveManyToMany", "AlterManyToMany"}:
+            relation = (
+                op.new_relationship if cname == "AlterManyToMany" else op.relationship
+            )
+            action = cname.removesuffix("ManyToMany").lower()
+            parts.append(f"{action}_{_safe_fragment(relation['through'])}")
         elif cname == "AddField":
             parts.append(
                 f"add_{_safe_fragment(op.model_name)}_{_safe_fragment(op.field_name)}",
@@ -84,9 +93,10 @@ def _auto_name(operations: list, number: int) -> str:  # noqa: C901, PLR0912
                 f"rename_{_safe_fragment(op.model_name)}_{_safe_fragment(op.old_name)}",
             )
         elif cname == "RenameModel":
-            parts.append(
-                f"rename_{_safe_fragment(op.old_name)}_to_{_safe_fragment(op.new_name)}",
-            )
+            old, new = op.old_name, op.new_name
+            if old == new:
+                old, new = op.old_db_table, op.new_db_table
+            parts.append(f"rename_{_safe_fragment(old)}_to_{_safe_fragment(new)}")
         elif cname == "CreateIndex":
             cols = "_".join(op.columns) if getattr(op, "columns", None) else "index"
             parts.append(
@@ -115,21 +125,18 @@ def _slugify(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]+", "", slug)
 
 
-def _parse_number(filename: str) -> int:
-    """Parse '0001_*.py' -> 1, raise if it doesn't match."""
-    m = re.match(r"^(\d{4})_.*\.py$", filename)
-    if m:
-        return int(m.group(1))
-    msg = f"No number found in `{filename}`"
-    raise InvalidMigrationError(msg)
-
-
 def _next_number(migrations_dir: Path) -> int:
-    """Compute the next migration number by scanning the directory."""
-    numbers = [
-        _parse_number(file.name) for file in iter_migration_files(migrations_dir)
-    ]
-    return (max(numbers) + 1) if numbers else 1
+    """Let discovery validate names before extracting their numeric prefixes."""
+    if not migrations_dir.exists():
+        return 1
+    numbers = (
+        int(file.stem.split("_", 1)[0]) for file in iter_migration_files(migrations_dir)
+    )
+    number = max(numbers, default=0) + 1
+    if number > 9999:  # noqa: PLR2004 - the loader accepts four digits
+        msg = "Migration numbers exhausted. The last supported prefix is 9999."
+        raise InvalidMigrationError(msg)
+    return number
 
 
 def preview_migration_filename(
@@ -174,13 +181,12 @@ def write_migration(
     migrations_dir.mkdir(parents=True, exist_ok=True)
     (migrations_dir / "__init__.py").touch(exist_ok=True)
 
-    number = _next_number(migrations_dir)
-    if name:
-        filename = f"{number:04d}_{_slugify(name)}.py"
-    elif empty and not operations and number > 1:
-        filename = f"{number:04d}_data_migration.py"
-    else:
-        filename = _auto_name(operations=operations, number=number)
+    filename = preview_migration_filename(
+        operations,
+        migrations_dir,
+        name=name,
+        empty=empty,
+    )
     path = migrations_dir / filename
 
     op_codes = [op.to_code() for op in operations]
@@ -241,7 +247,7 @@ def write_migration(
 
     header_doc = (
         f'"""Migration {filename}.\n\n'
-        f'Generated {datetime.now(UTC).isoformat(timespec="seconds")}Z '
+        f'Generated {datetime.now(UTC).isoformat(timespec="seconds")} '
         "by TortoiseMarch.\n"
         '"""'
     )
@@ -254,6 +260,13 @@ def write_migration(
 
     code = f"{header_doc}\n{import_block}\n{func_block}\n{migration_block}"
     code = black.format_str(code, mode=black.Mode())
-    path.write_text(code, encoding="utf-8")
+    # A second generator may have selected this number while we formatted.
+    # Exclusive creation protects the file the other process just wrote.
+    try:
+        with path.open("x", encoding="utf-8") as migration:
+            migration.write(code)
+    except FileExistsError as error:
+        msg = f"Migration {filename} already exists. Re-run makemigrations."
+        raise InvalidMigrationError(msg) from error
     click.echo(f"✅ Created migration {filename}")
     return str(path)

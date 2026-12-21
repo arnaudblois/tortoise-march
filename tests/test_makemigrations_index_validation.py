@@ -143,3 +143,19 @@ def test_exclusion_constraint_raw_sql_is_ignored_by_column_validation():
     state = ProjectState(model_states={"Booking": ms})
 
     _validate_index_columns(state)
+
+
+@pytest.mark.parametrize(
+    "unsupported",
+    [{"index_type": "GIN"}, {"extra": "WHERE active"}],
+)
+def test_unsupported_index_options_are_not_silently_discarded(unsupported):
+    """A plain B-tree would have different semantics and cause a perpetual diff."""
+    model = ModelState(
+        name="Book",
+        db_table="book",
+        field_states={"title": FieldState(name="title", field_type="TextField")},
+        indexes=[IndexState(columns=("title",), **unsupported)],
+    )
+    with pytest.raises(InvalidMigrationError, match="Unsupported index on Book"):
+        _validate_index_columns(ProjectState(model_states={"Book": model}))

@@ -5,6 +5,7 @@ from enum import Enum
 import asyncpg
 import pytest
 
+from tests.conftest import DATABASE_URL
 from tortoisemarch.constraints import FieldRef, RawSQL
 from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.model_state import ConstraintState
@@ -21,8 +22,6 @@ from tortoisemarch.operations import (
 )
 from tortoisemarch.schema_editor import PostgresSchemaEditor
 
-DATABASE_URL = "postgres://postgres:test@localhost:5445/testdb"
-
 
 @pytest.fixture
 def schema_editor():
@@ -30,6 +29,7 @@ def schema_editor():
     return PostgresSchemaEditor()
 
 
+@pytest.mark.postgres
 async def test_create_and_remove_model(schema_editor):
     """Test CreateModel and RemoveModel ops work correctly."""
     conn = await asyncpg.connect(DATABASE_URL)
@@ -69,6 +69,7 @@ async def test_create_and_remove_model(schema_editor):
         await conn.close()
 
 
+@pytest.mark.postgres
 async def test_add_and_remove_field(schema_editor):
     """Test that AddField and RemoveField ops are executed correctly."""
     conn = await asyncpg.connect(DATABASE_URL)
@@ -107,6 +108,7 @@ async def test_add_and_remove_field(schema_editor):
         await conn.close()
 
 
+@pytest.mark.postgres
 async def test_alter_field_nullability_and_default(schema_editor):
     """Test that AlterField's null and default are honoured."""
     conn = await asyncpg.connect(DATABASE_URL)
@@ -148,6 +150,7 @@ async def test_alter_field_nullability_and_default(schema_editor):
         await conn.close()
 
 
+@pytest.mark.postgres
 async def test_alter_field_fk_uses_db_column_and_applies(schema_editor):
     """FK alters should use the backing column name and apply cleanly."""
     conn = await asyncpg.connect(DATABASE_URL)
@@ -187,6 +190,7 @@ async def test_alter_field_fk_uses_db_column_and_applies(schema_editor):
         await conn.close()
 
 
+@pytest.mark.postgres
 async def test_alter_field_accepts_enum_default(schema_editor):
     """Enum defaults should be coerced to their underlying value for SQL."""
 
@@ -230,6 +234,7 @@ async def test_alter_field_accepts_enum_default(schema_editor):
         await conn.close()
 
 
+@pytest.mark.postgres
 async def test_constraint_operations_apply_against_postgres(schema_editor):
     """Constraint operations should execute cleanly against Postgres."""
     conn = await asyncpg.connect(DATABASE_URL)
@@ -303,6 +308,7 @@ async def test_constraint_operations_apply_against_postgres(schema_editor):
         await conn.close()
 
 
+@pytest.mark.postgres
 async def test_alter_field_fk_on_delete_rewrites_constraint_against_postgres(
     schema_editor,
 ):
@@ -348,6 +354,7 @@ async def test_alter_field_fk_on_delete_rewrites_constraint_against_postgres(
         await conn.close()
 
 
+@pytest.mark.postgres
 async def test_alter_field_unique_toggle_applies_constraints(schema_editor):
     """AlterField unique changes should add and drop named constraints."""
     conn = await asyncpg.connect(DATABASE_URL)
@@ -390,6 +397,7 @@ async def test_alter_field_unique_toggle_applies_constraints(schema_editor):
         await conn.close()
 
 
+@pytest.mark.postgres
 async def test_rename_model_renames_derived_index_and_unique_constraint(schema_editor):
     """RenameModel should normalize derived artifact names after table rename."""
     conn = await asyncpg.connect(DATABASE_URL)
