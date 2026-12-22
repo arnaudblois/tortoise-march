@@ -15,7 +15,15 @@
               name="Node",
               db_table="node",
               fields=[
-                  ("id", "IntField", {"primary_key": True}),
+                  (
+                      "id",
+                      "IntField",
+                      {
+                          "primary_key": True,
+                          "db_default": {"kind": "none"},
+                          "generated": True,
+                      },
+                  ),
                   (
                       "parent",
                       "ForeignKeyFieldInstance",
@@ -27,6 +35,8 @@
                           "to_field": "id",
                           "on_delete": "CASCADE",
                           "referenced_type": "IntField",
+                          "db_default": {"kind": "none"},
+                          "named_fk": True,
                       },
                   ),
               ],
@@ -51,8 +61,20 @@
               name="Book",
               db_table="book",
               fields=[
-                  ("id", "IntField", {"primary_key": True}),
-                  ("slug", "CharField", {"max_length": 50}),
+                  (
+                      "id",
+                      "IntField",
+                      {
+                          "primary_key": True,
+                          "db_default": {"kind": "none"},
+                          "generated": True,
+                      },
+                  ),
+                  (
+                      "slug",
+                      "CharField",
+                      {"max_length": 50, "db_default": {"kind": "none"}},
+                  ),
               ],
           ),
           CreateIndex(
@@ -102,7 +124,7 @@
               db_table="book",
               field_name="another_field",
               field_type="CharField",
-              options={"default": "", "max_length": 200},
+              options={"default": "", "max_length": 200, "db_default": {"kind": "none"}},
           ),
       ]
   
@@ -134,12 +156,27 @@
                   "related_model": "models.Author",
                   "related_table": "author",
                   "type": "ForeignKeyFieldInstance",
+                  "db_column": "author_id",
+                  "db_constraint": True,
+                  "db_default": {"kind": "none"},
+                  "named_fk": True,
+                  "on_delete": "CASCADE",
+                  "referenced_type": "IntField",
+                  "to_field": "id",
               },
               new_options={
                   "related_model": "models.Writer",
                   "related_table": "writer",
                   "type": "ForeignKeyFieldInstance",
+                  "db_column": "author_id",
+                  "db_constraint": True,
+                  "db_default": {"kind": "none"},
+                  "named_fk": True,
+                  "on_delete": "CASCADE",
+                  "referenced_type": "IntField",
+                  "to_field": "id",
               },
+              explicit=True,
           ),
       ]
   
@@ -164,9 +201,18 @@
                   (
                       "id",
                       "UUIDField",
-                      {"default": "python_callable", "primary_key": True},
+                      {
+                          "default": "python_callable",
+                          "primary_key": True,
+                          "db_default": {"kind": "none"},
+                          "default_callable": "uuid4",
+                      },
                   ),
-                  ("title", "CharField", {"max_length": 100}),
+                  (
+                      "title",
+                      "CharField",
+                      {"max_length": 100, "db_default": {"kind": "none"}},
+                  ),
               ],
           ),
       ]
@@ -189,8 +235,20 @@
               name="Author",
               db_table="author",
               fields=[
-                  ("id", "IntField", {"primary_key": True}),
-                  ("name", "CharField", {"max_length": 100}),
+                  (
+                      "id",
+                      "IntField",
+                      {
+                          "primary_key": True,
+                          "db_default": {"kind": "none"},
+                          "generated": True,
+                      },
+                  ),
+                  (
+                      "name",
+                      "CharField",
+                      {"max_length": 100, "db_default": {"kind": "none"}},
+                  ),
               ],
           ),
       ]
@@ -214,7 +272,7 @@
               db_table="author",
               field_name="active",
               field_type="BooleanField",
-              options={"default": True},
+              options={"default": True, "db_default": {"kind": "none"}},
           ),
       ]
   
@@ -264,16 +322,36 @@
               name="Team",
               db_table="team",
               fields=[
-                  ("id", "IntField", {"primary_key": True}),
-                  ("name", "CharField", {"max_length": 100}),
+                  (
+                      "id",
+                      "IntField",
+                      {
+                          "primary_key": True,
+                          "db_default": {"kind": "none"},
+                          "generated": True,
+                      },
+                  ),
+                  (
+                      "name",
+                      "CharField",
+                      {"max_length": 100, "db_default": {"kind": "none"}},
+                  ),
               ],
           ),
           CreateModel(
               name="Member",
               db_table="member",
               fields=[
-                  ("id", "IntField", {"primary_key": True}),
-                  ("user_id", "IntField", {}),
+                  (
+                      "id",
+                      "IntField",
+                      {
+                          "primary_key": True,
+                          "db_default": {"kind": "none"},
+                          "generated": True,
+                      },
+                  ),
+                  ("user_id", "IntField", {"db_default": {"kind": "none"}}),
                   (
                       "team",
                       "ForeignKeyFieldInstance",
@@ -284,6 +362,8 @@
                           "to_field": "id",
                           "on_delete": "CASCADE",
                           "referenced_type": "IntField",
+                          "db_default": {"kind": "none"},
+                          "named_fk": True,
                       },
                   ),
               ],

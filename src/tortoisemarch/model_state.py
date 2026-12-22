@@ -60,9 +60,18 @@ class FieldState:
     # Relational attributes (for FK / O2O; M2M handled via through tables)
     related_table: str | None = None  # table referenced in FK
     related_model: str | None = None  # dotted path of related model (informational)
-    to_field: str | None = None  # referenced column (usually 'id')
+    to_field: str | None = None  # logical referenced field (usually 'id')
     on_delete: str | None = None  # normalized ON DELETE action
     referenced_type: str | None = None  # 'IntField'/'UUIDField'/... (strict set)
+
+    # None denotes a legacy migration whose default option also controls SQL.
+    db_default: dict[str, Any] | None = None
+    generated: bool | None = None
+    default_callable: str | None = None
+    referenced_column: str | None = None  # physical override when different
+    db_constraint: bool = True
+    # True only when the creating operation assigned a deterministic FK name.
+    named_fk: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a plain dict (stable for migrations/state files)."""
@@ -319,12 +328,69 @@ class ModelState:
         )
 
 
+@dataclass(frozen=True)
+class ManyToManyState:
+    """One declared relationship and its resolved through-table schema."""
+
+    owner_table: str
+    name: str
+    related_table: str
+    through: str
+    backward_key: str
+    forward_key: str
+    backward_field: dict[str, Any]
+    forward_field: dict[str, Any]
+    related_name: str
+    unique: bool = True
+    db_constraint: bool = True
+    on_delete: str = "CASCADE"
+    managed: bool = True
+    named_fk: bool = False
+
+    @property
+    def key(self) -> str:
+        """Identify a forward relation by its owning table and attribute."""
+        return f"{self.owner_table}.{self.name}"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the full relationship for deterministic migration replay."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ManyToManyState":
+        """Rehydrate a relationship from a migration payload."""
+        return cls(**data)
+
+    def columns(self) -> list[tuple[str, str, dict[str, Any]]]:
+        """Build the two physical FK column definitions for the join table."""
+        return [
+            (
+                key,
+                "ForeignKeyFieldInstance",
+                {
+                    **target,
+                    "db_column": key,
+                    "related_table": table,
+                    "db_constraint": self.db_constraint,
+                    "named_fk": self.named_fk,
+                    "on_delete": self.on_delete,
+                    "db_default": {"kind": "none"},
+                },
+            )
+            for key, target, table in (
+                (self.backward_key, self.backward_field, self.owner_table),
+                (self.forward_key, self.forward_field, self.related_table),
+            )
+        ]
+
+
 @dataclass
 class ProjectState:
     """Represents the complete set of models in the project for diffing."""
 
     model_states: dict[str, ModelState] = field(default_factory=dict)
     extensions: list[PostgresExtension] = field(default_factory=list)
+    many_to_many: dict[str, ManyToManyState] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Normalize project-level requirements into a deterministic ordering."""
@@ -338,6 +404,9 @@ class ProjectState:
         return {
             "model_states": {k: v.to_dict() for k, v in self.model_states.items()},
             "extensions": [extension.to_dict() for extension in self.extensions],
+            "many_to_many": {
+                key: value.to_dict() for key, value in self.many_to_many.items()
+            },
         }
 
     @classmethod
@@ -346,6 +415,10 @@ class ProjectState:
         ms = {k: ModelState.from_dict(v) for k, v in data["model_states"].items()}
         return cls(
             model_states=ms,
+            many_to_many={
+                key: ManyToManyState.from_dict(value)
+                for key, value in data.get("many_to_many", {}).items()
+            },
             extensions=[
                 PostgresExtension.from_dict(value)
                 for value in data.get("extensions", ()) or ()

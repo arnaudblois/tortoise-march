@@ -27,12 +27,18 @@ __all__ = [
 _MIGRATION_RE = re.compile(r"^(\d{4})_.*\.py$")
 
 
-def import_module_from_path(file_path: Path, module_name: str) -> ModuleType:
+def import_module_from_path(
+    file_path: Path,
+    module_name: str,
+    *,
+    source: bytes | None = None,
+) -> ModuleType:
     """Import a module from a filesystem path.
 
     Args:
         file_path: Path to the Python module (.py).
         module_name: Unique module name to register in sys.modules.
+        source: Exact bytes already read for checksum validation, if available.
 
     Returns:
         The imported module object.
@@ -47,10 +53,20 @@ def import_module_from_path(file_path: Path, module_name: str) -> ModuleType:
         raise DiscoveryError(msg)
 
     module = importlib.util.module_from_spec(spec)
+    previous = sys.modules.get(module_name)
     sys.modules[module_name] = module
     try:
-        spec.loader.exec_module(module)
+        # Timestamp-based .pyc files can survive a same-size edit in the same
+        # second. Execute the source we checked, even during rapid regeneration.
+        if source is None:
+            source = file_path.read_bytes()
+        code = compile(source, str(file_path), "exec", dont_inherit=True)
+        exec(code, module.__dict__)  # noqa: S102 - migrations are Python modules
     except Exception as exc:
+        if previous is None:
+            sys.modules.pop(module_name, None)
+        else:
+            sys.modules[module_name] = previous
         msg = (
             f"Error importing migration module '{module_name}' "
             f"from '{file_path}': {exc}"
@@ -150,14 +166,15 @@ def _apply_migrations_from_dir(
 
 
 def load_migration_state(
-    migration_dir: Path,
+    migration_dir: Path | None,
     *,
     include_dirs: list[tuple[str, Path]] | None = None,
 ) -> ProjectState:
     """Load the full project state by applying all migration files in order.
 
     Args:
-        migration_dir: Directory containing numbered migration files.
+        migration_dir: Directory containing numbered migration files. Pass None
+            to replay only included files before creating the first project file.
         include_dirs: Optional list of (label, path) pairs for extra migration dirs.
 
     Returns:
@@ -171,5 +188,6 @@ def load_migration_state(
     state = ProjectState()
     for label, path in include_dirs or []:
         _apply_migrations_from_dir(state, path, label=label)
-    _apply_migrations_from_dir(state, migration_dir, label=None)
+    if migration_dir is not None:
+        _apply_migrations_from_dir(state, migration_dir, label=None)
     return state

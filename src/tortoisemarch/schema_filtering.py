@@ -1,10 +1,7 @@
-"""Utilities for rendering migration operations as valid Python code.
-
-Includes helpers for sanitising option values, compacting option dictionaries,
-and filtering out non-schema field types.
-"""
+"""Rules shared by extraction, change detection, code generation and SQL replay."""
 
 from enum import Enum
+from math import isfinite
 from typing import Any
 
 from tortoisemarch.exceptions import InvalidMigrationError
@@ -23,6 +20,47 @@ NON_SCHEMA_FIELD_TYPES: set[str] = {
 }
 
 
+# PostgreSQL can widen integer columns without losing information. Use the
+# same ordering when suggesting renames, validating forward and reverse changes
+# and emitting SQL so a change cannot be accepted and silently skipped later.
+INTEGER_RANK = {"SmallIntField": 0, "IntField": 1, "BigIntField": 2}
+
+
+def supports_type_change(old: str | None, new: str | None) -> bool:
+    """Return whether March can migrate between two known column types."""
+    if not old or not new:
+        return False
+    if old == new:
+        return True
+    if old in INTEGER_RANK and new in INTEGER_RANK:
+        return INTEGER_RANK[new] > INTEGER_RANK[old]
+    return old == "CharField" and new == "TextField"
+
+
+def uses_explicit_field_options(*options: dict[str, Any]) -> bool:
+    """Recognize unversioned alterations that predate the explicit flag.
+
+    Older sparse migrations may supply a column override on just one side.
+    Only the explicit format treats its absence as a rename back to the
+    default column. Newly generated operations mark that format directly.
+    """
+    return any(
+        opts.get("db_default") is not None
+        or opts.get("generated") is not None
+        or opts.get("db_constraint") is False
+        or opts.get("referenced_column") is not None
+        for opts in options
+    )
+
+
+def normalize_on_delete(value: str | None) -> str | None:
+    """Give ORM enum values and migration strings the same SQL spelling."""
+    if not value:
+        return None
+    action = str(value).upper().replace("_", " ")
+    return "NO ACTION" if action == "DO NOTHING" else action
+
+
 def _value_for_migration_code(v: Any) -> Any:
     """Return a Python-literal-safe representation of a migration value.
 
@@ -32,6 +70,11 @@ def _value_for_migration_code(v: Any) -> Any:
     if isinstance(v, Enum):
         return _value_for_migration_code(v.value)
 
+    if isinstance(v, float) and not isfinite(v):
+        # repr(float("nan")) is a bare name, which fails on migration import.
+        msg = f"Non-finite migration value: {v!r}"
+        raise InvalidMigrationError(msg)
+
     if v is None or isinstance(v, (bool, int, float, str)):
         return v
 
@@ -40,17 +83,14 @@ def _value_for_migration_code(v: Any) -> Any:
         return type(v)(out)
 
     if isinstance(v, dict):
-        return {k: _value_for_migration_code(val) for k, val in v.items()}
-
-    # "python_callable" sentinel is preserved and handled by the schema editor
-    if v == "python_callable":
-        return v
+        return {
+            _value_for_migration_code(k): _value_for_migration_code(val)
+            for k, val in v.items()
+        }
 
     msg = (
         "Unsupported migration value for code generation: "
-        f"{v!r} (type={type(v).__name__}). "
-        "Hint: if this is an Enum, store .value. "
-        "If this is a callable default, represent it as 'callable'.",
+        f"{v!r} (type={type(v).__name__})."
     )
     raise InvalidMigrationError(msg)
 
@@ -64,9 +104,11 @@ def compact_opts_for_code(opts: dict[str, Any]) -> dict[str, Any]:
     for k, v in opts.items():
         if v is None:
             continue
-        if v is False and k != "default":
+        if k == "db_constraint" and v is True:
             continue
-        if v in ({}, [], ()):
+        if v is False and k not in {"default", "generated", "db_constraint"}:
+            continue
+        if v in ({}, [], ()) and k != "default":
             continue
         out[k] = _value_for_migration_code(v)
     return out
@@ -79,9 +121,9 @@ def is_schema_field_type(field_type: str) -> bool:
 
 def column_sort_key(fs: FieldState) -> tuple[int, int, str]:  # noqa: PLR0911
     """Return a stable, human-friendly sort key for CreateModel column ordering."""
-    col = (fs.options.get("db_column") or fs.name).lower()
+    col = (fs.db_column or fs.name).lower()
 
-    if fs.options.get("primary_key"):
+    if fs.primary_key:
         return (0, 0, col)
 
     # Timestamps: created -> updated -> deleted

@@ -14,9 +14,11 @@ from uuid import uuid4
 
 from pypika_tortoise import Table
 from tortoise import Model, fields
+from tortoise.backends.base.executor import EXECUTOR_CACHE
 from tortoise.context import get_current_context
 from tortoise.fields.relational import OnDelete
 
+from tortoisemarch.database_defaults import historical_db_default
 from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.model_state import FieldState, ProjectState
 from tortoisemarch.schema_filtering import FK_TYPES
@@ -81,6 +83,16 @@ def _class_names_for_state(state: ProjectState) -> dict[str, str]:
     return class_names
 
 
+def _historical_python_default(field_state: FieldState) -> dict[str, object]:
+    """Restore literal defaults and supported stable Python factories."""
+    factories = {"list": list, "dict": dict, "uuid4": uuid4}
+    if field_state.default_callable in factories:
+        return {"default": factories[field_state.default_callable]}
+    if field_state.default not in (None, "python_callable"):
+        return {"default": field_state.default}
+    return {}
+
+
 def _field_common_kwargs(field_state: FieldState) -> dict[str, object]:
     """Return the field kwargs that remain meaningful for historical models."""
     kwargs: dict[str, object] = {
@@ -89,10 +101,12 @@ def _field_common_kwargs(field_state: FieldState) -> dict[str, object]:
     }
     if field_state.primary_key:
         kwargs["primary_key"] = True
+    if field_state.generated is not None:
+        kwargs["generated"] = field_state.generated
+    kwargs.update(historical_db_default(field_state.db_default))
     if field_state.db_column:
         kwargs["source_field"] = field_state.db_column
-    if field_state.default not in (None, "python_callable"):
-        kwargs["default"] = field_state.default
+    kwargs.update(_historical_python_default(field_state))
     return kwargs
 
 
@@ -106,7 +120,6 @@ SCALAR_FIELD_FACTORIES = {
     "FloatField": fields.FloatField,
     "UUIDField": fields.UUIDField,
     "DateField": fields.DateField,
-    "TimeField": fields.TimeField,
     "TimedeltaField": fields.TimeDeltaField,
     "JSONField": fields.JSONField,
 }
@@ -133,8 +146,11 @@ def _special_scalar_field(
             decimal_places=field_state.decimal_places,
             **kwargs,
         )
-    if field_type == "DatetimeField":
-        return fields.DatetimeField(
+    if field_type in {"DatetimeField", "TimeField"}:
+        factory = (
+            fields.DatetimeField if field_type == "DatetimeField" else fields.TimeField
+        )
+        return factory(
             auto_now=field_state.auto_now,
             auto_now_add=field_state.auto_now_add,
             **kwargs,
@@ -200,13 +216,14 @@ def _relation_field(
         "related_name": False,
         "null": field_state.null,
         "on_delete": _on_delete_value(field_state),
+        "db_constraint": field_state.db_constraint,
+        **historical_db_default(field_state.db_default),
     }
     if field_state.db_column:
         relation_kwargs["source_field"] = field_state.db_column
     if field_state.to_field:
         relation_kwargs["to_field"] = field_state.to_field
-    if field_state.default not in (None, "python_callable"):
-        relation_kwargs["default"] = field_state.default
+    relation_kwargs.update(_historical_python_default(field_state))
     if field_state.primary_key:
         relation_kwargs["primary_key"] = True
     if field_state.field_type == "OneToOneFieldInstance":
@@ -223,10 +240,7 @@ def _field_for_state(
     class_names: dict[str, str],
 ) -> fields.Field:
     """Build the Tortoise field for one historical field state."""
-    if (
-        field_state.field_type not in FK_TYPES
-        and field_state.field_type != "OneToOneFieldInstance"
-    ):
+    if field_state.field_type not in FK_TYPES:
         return _scalar_field_from_type(field_state, field_type=field_state.field_type)
 
     related_table = (field_state.related_table or "").lower()
@@ -284,10 +298,8 @@ def historical_apps_from_state(
         for state_key, model_state in state.model_states.items()
     }
 
-    state_key_to_class_name: dict[str, str] = {}
     for state_key, model_state in state.model_states.items():
         class_name = class_names[state_key]
-        state_key_to_class_name[state_key] = class_name
         meta = type("Meta", (), {"table": model_state.db_table})
         attrs: dict[str, object] = {"__module__": module_name, "Meta": meta}
 
@@ -297,6 +309,21 @@ def historical_apps_from_state(
                 app_label=app_label,
                 related_models_by_table=related_models_by_table,
                 class_names=class_names,
+            )
+
+        for relation in state.many_to_many.values():
+            if relation.owner_table != model_state.db_table:
+                continue
+            related_key = related_models_by_table[relation.related_table.lower()]
+            attrs[relation.name] = fields.ManyToManyField(
+                f"{app_label}.{class_names[related_key]}",
+                through=relation.through,
+                backward_key=relation.backward_key,
+                forward_key=relation.forward_key,
+                related_name=relation.related_name,
+                unique=relation.unique,
+                db_constraint=relation.db_constraint,
+                on_delete=OnDelete[relation.on_delete.replace(" ", "_")],
             )
 
         model_class = type(class_name, (Model,), attrs)
@@ -310,11 +337,24 @@ def historical_apps_from_state(
     historical_apps = HistoricalApps(
         models_by_key={
             state_key: registered_models[class_name]
-            for state_key, class_name in state_key_to_class_name.items()
+            for state_key, class_name in class_names.items()
         },
     )
 
+    # Tortoise caches insert/update SQL by connection and physical table,
+    # which are shared by historical and live models with different fields.
+    # Isolate those entries for the lifetime of the historical registry.
+    cache_keys = [
+        (connection_name, model._meta.schema, model._meta.db_table)  # noqa: SLF001
+        for model in registered_models.values()
+    ]
+    previous_cache = {
+        key: EXECUTOR_CACHE.pop(key) for key in cache_keys if key in EXECUTOR_CACHE
+    }
     try:
         yield historical_apps
     finally:
+        for key in cache_keys:
+            EXECUTOR_CACHE.pop(key, None)
+        EXECUTOR_CACHE.update(previous_cache)
         ctx.apps.apps.pop(app_label, None)

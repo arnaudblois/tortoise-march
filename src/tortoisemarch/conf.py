@@ -124,10 +124,10 @@ def _resolve_tortoise_orm(cfg: dict[str, Any]) -> dict[str, Any]:
 
     try:
         tortoise_obj = _resolve_attr(tortoise_spec)
-    except (ModuleNotFoundError, AttributeError) as exc:
+    except (ModuleNotFoundError, AttributeError, ValueError) as exc:
         msg = (
             f"Could not resolve tortoise_orm spec '{tortoise_spec}'. "
-            "Use 'package.module.ATTRIBUTE' or 'package.module:ATTRIBUTE[.subattr]'.",
+            "Use 'package.module.ATTRIBUTE' or 'package.module:ATTRIBUTE[.subattr]'."
         )
         raise ConfigError(msg) from exc
 
@@ -216,7 +216,7 @@ def load_config(pyproject_path: Path | None = None) -> dict[str, Any]:
       1) Environment variables (if set)
       2) pyproject.toml -> [tool.tortoisemarch] table
       3) .tortoisemarch.cfg -> [tortoisemarch] section
-      3) Sensible defaults (where possible)
+      4) Sensible defaults (where possible)
 
     Args:
         pyproject_path: Optional explicit path to pyproject.toml. If omitted,

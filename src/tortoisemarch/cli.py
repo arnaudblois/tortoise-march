@@ -15,8 +15,8 @@ Configured as a console script via:
     [project.scripts]
     tortoisemarch = "tortoisemarch.cli:main"
 
-So users can run `poetry run tortoisemarch ...` (or just `tortoisemarch`
-when installed globally).
+Run `uv run tortoisemarch ...` from the application directory, or use
+`tortoisemarch` directly inside the application's virtual environment.
 """
 
 import argparse

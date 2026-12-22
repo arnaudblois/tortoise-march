@@ -1,10 +1,15 @@
 """Test for the migration writer."""
 
+import multiprocessing
 from enum import StrEnum
 from pathlib import Path
 
+import pytest
+
 from tortoisemarch.constraints import FieldRef, RawSQL
+from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.extensions import PostgresExtension
+from tortoisemarch.loader import load_migration_state
 from tortoisemarch.model_state import ConstraintState, FieldState, ModelState
 from tortoisemarch.operations import (
     AddConstraint,
@@ -98,6 +103,20 @@ def test_auto_name_includes_rename_model(tmp_path: Path):
     fname = Path(out_path).name
 
     assert fname.startswith("0002_rename_companyuser_to_companymember")
+
+
+def test_auto_name_uses_table_names_when_model_name_is_unchanged(tmp_path: Path):
+    """A Meta.table change would otherwise read as a rename to the same name."""
+    (tmp_path / "0001_initial.py").touch()
+    operation = RenameModel(
+        old_name="Account",
+        new_name="Account",
+        old_db_table="account",
+        new_db_table="client",
+    )
+
+    path = Path(write_migration([operation], migrations_dir=tmp_path))
+    assert path.name == "0002_rename_account_to_client.py"
 
 
 def test_auto_name_prioritizes_models_over_indexes(tmp_path: Path):
@@ -218,3 +237,75 @@ def test_write_migration_imports_postgres_extension_helpers(tmp_path: Path):
     assert "from tortoisemarch.extensions import PostgresExtension" in content
     assert "from tortoisemarch.operations import AddExtension" in content
     assert "AddExtension(extension=PostgresExtension" in content
+
+
+def test_rejects_nonfinite_defaults_before_writing(tmp_path):
+    """Python repr of a non-finite float would generate an unbound name."""
+    operation = CreateModel(
+        "Rate",
+        "rate",
+        [("value", "FloatField", {"default": float("nan")})],
+    )
+    with pytest.raises(InvalidMigrationError, match="Non-finite"):
+        write_migration([operation], tmp_path)
+    assert not list(tmp_path.glob("000*.py"))
+
+
+def test_writer_rejects_numbers_the_loader_cannot_read(tmp_path):
+    """A five-digit prefix would make every future discovery fail."""
+    (tmp_path / "9999_final.py").touch()
+    with pytest.raises(InvalidMigrationError, match="9999"):
+        write_migration([], tmp_path, empty=True)
+    assert not list(tmp_path.glob("10000*.py"))
+
+
+def _write_concurrently(directory, name, barrier):
+    """Synchronize independent writers during operation serialization."""
+    operation = CreateModel(name, name, [("id", "IntField", {"primary_key": True})])
+    serialize = operation.to_code
+
+    def synchronized_code():
+        barrier.wait(timeout=15)
+        return serialize()
+
+    operation.to_code = synchronized_code
+    write_migration([operation], directory, name=name)
+
+
+def test_concurrent_generators_allocate_distinct_numbers(tmp_path):
+    """Two different slugs must never claim the same numeric prefix."""
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    workers = [
+        context.Process(target=_write_concurrently, args=(tmp_path, name, barrier))
+        for name in ("alpha", "beta")
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=25)
+        assert worker.exitcode == 0
+
+    files = sorted(tmp_path.glob("0*.py"))
+    assert [path.stem[:4] for path in files] == ["0001", "0002"]
+    assert {path.stem[5:] for path in files} == {"alpha", "beta"}
+    assert set(load_migration_state(tmp_path).model_states) == {"alpha", "beta"}
+
+
+def test_partial_write_does_not_publish_or_retain_lock(tmp_path, monkeypatch):
+    """A failed write leaves no candidate file and does not consume its number."""
+    write = Path.write_text
+
+    def interrupted(path, content, **kwargs):
+        write(path, content[:12], **kwargs)
+        msg = "interrupted"
+        raise OSError(msg)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", interrupted)
+        with pytest.raises(OSError, match="interrupted"):
+            write_migration([], tmp_path, name="broken", empty=True)
+    assert not list(tmp_path.rglob("0*.py"))
+    path = write_migration([], tmp_path, name="retry", empty=True)
+    assert Path(path).name == "0001_retry.py"
+    assert load_migration_state(tmp_path).model_states == {}

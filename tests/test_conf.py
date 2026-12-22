@@ -73,3 +73,15 @@ def test_load_config_raises_config_error_when_project_config_is_missing(
     """We raise ConfigError for missing project configuration."""
     with pytest.raises(ConfigError, match="Missing \\[tool\\.tortoisemarch\\]"):
         load_config(tmp_path / "pyproject.toml")
+
+
+@pytest.mark.parametrize("spec", ["no_module_part", "tests.models:missing"])
+def test_invalid_orm_spec_produces_readable_config_error(tmp_path, monkeypatch, spec):
+    """Malformed imports should give the CLI a plain diagnostic and an example."""
+    monkeypatch.delenv("TORTOISEMARCH_TORTOISE_ORM", raising=False)
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(f'[tool.tortoisemarch]\ntortoise_orm = "{spec}"\n')
+    with pytest.raises(ConfigError) as error:
+        load_config(pyproject)
+    assert str(error.value).startswith(f"Could not resolve tortoise_orm spec '{spec}'.")
+    assert "package.module:ATTRIBUTE" in str(error.value)

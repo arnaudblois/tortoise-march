@@ -4,12 +4,22 @@ Verifies that CreateModel and RemoveModel operations respect foreign key
 dependencies, including multi-level graphs and cycle detection.
 """
 
+from graphlib import CycleError, TopologicalSorter
+
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from tortoisemarch.differ import diff_states
 from tortoisemarch.exceptions import InvalidMigrationError
-from tortoisemarch.model_state import FieldState, ModelState, ProjectState
-from tortoisemarch.operations import CreateModel, RemoveModel
+from tortoisemarch.model_state import (
+    ConstraintState,
+    FieldState,
+    IndexState,
+    ModelState,
+    ProjectState,
+)
+from tortoisemarch.operations import CreateIndex, CreateModel, RemoveIndex, RemoveModel
 
 
 def _ps(*models: ModelState) -> ProjectState:
@@ -46,6 +56,50 @@ def _model(
     if fk_name and fk_table:
         fields[fk_name.lower()] = _fk(fk_name, fk_table)
     return ModelState(name=name, db_table=table, field_states=fields)
+
+
+@st.composite
+def _foreign_keys(draw):
+    """Vary declaration order, fan-out, self references and enforcement."""
+    names = draw(st.lists(st.sampled_from(list("ABCDEFGH")), min_size=1, unique=True))
+    return {
+        name: draw(st.dictionaries(st.sampled_from(names), st.booleans(), max_size=3))
+        for name in names
+    }
+
+
+@given(_foreign_keys())
+def test_dependency_order_and_cycles_match_python_graphlib(graph):
+    """An independent graph algorithm decides whether an ordering is possible."""
+    models = {}
+    dependencies = {}
+    for name, targets in graph.items():
+        model = _model(name, name.lower())
+        dependencies[name] = set()
+        for target, enforced in targets.items():
+            fk = _fk(f"link_{target.lower()}", target.lower())
+            fk.db_constraint = enforced
+            model.field_states[fk.name] = fk
+            # A table can reference itself in its own CREATE TABLE statement.
+            if enforced and target != name:
+                dependencies[name].add(target)
+        models[name] = model
+
+    empty, project = ProjectState(), ProjectState(models)
+    try:
+        TopologicalSorter(dependencies).prepare()
+    except CycleError:
+        with pytest.raises(InvalidMigrationError, match="dependency cycle"):
+            diff_states(empty, project)
+        return
+
+    creates = diff_states(empty, project)
+    assert creates == diff_states(empty, _ps(*reversed(models.values())))
+    order = [op.name for op in creates]
+    assert sorted(order) == sorted(graph)
+    for name, parents in dependencies.items():
+        assert all(order.index(parent) < order.index(name) for parent in parents)
+    assert [op.name for op in diff_states(project, empty)] == order[::-1]
 
 
 def test_create_model_ordering_respects_fk_dependencies():
@@ -348,3 +402,83 @@ def test_create_model_column_order_is_stable_and_human_friendly():
 
     # FK fields are last
     assert cols[-1] == "owner"
+
+
+@given(st.permutations(["lookup_a", "lookup_b", "lookup_c"]))
+def test_permuted_schema_index_names_are_released_before_reuse(names):
+    """No step of a cross-table exchange can claim an occupied name."""
+
+    def indexed_models(indexes):
+        models = [_model(key, key.lower()) for key in "ABC"]
+        for model, name in zip(models, indexes, strict=True):
+            model.indexes = [IndexState(columns=("id",), name=name)]
+        return _ps(*models)
+
+    initial = sorted(names)
+    state, target = indexed_models(initial), indexed_models(names)
+    occupied = set(initial)
+    for op in diff_states(state, target):
+        if isinstance(op, RemoveIndex):
+            occupied.remove(op.name)
+        else:
+            assert isinstance(op, CreateIndex)
+            assert op.name not in occupied
+            occupied.add(op.name)
+        op.mutate_state(state)
+    assert occupied == set(names)
+    assert diff_states(state, target) == []
+
+
+def test_reject_duplicate_backing_index_names_before_writing():
+    """Unique constraints share the schema namespace with ordinary indexes."""
+    a, b = _model("A", "a"), _model("B", "b")
+    prefix = "雪" * 21
+    a.constraints = [ConstraintState(kind="unique", columns=("id",), name=prefix + "a")]
+    b.indexes = [IndexState(columns=("id",), name=prefix + "b")]
+    with pytest.raises(InvalidMigrationError, match="Conflicting PostgreSQL relation"):
+        diff_states(ProjectState(), _ps(a, b))
+
+
+def test_reject_cyclic_constraint_renames():
+    """Exchanging backing index names cannot be implemented as two renames."""
+
+    def constraints(first, second):
+        a, b = _model("A", "a"), _model("B", "b")
+        a.constraints = [ConstraintState(kind="unique", columns=("id",), name=first)]
+        b.constraints = [ConstraintState(kind="unique", columns=("id",), name=second)]
+        return _ps(a, b)
+
+    with pytest.raises(InvalidMigrationError, match="Overlapping constraint renames"):
+        diff_states(constraints("one", "two"), constraints("two", "one"))
+
+
+@pytest.mark.parametrize("new_table", [False, True])
+def test_implicit_index_released_before_creating_table_or_column(*, new_table):
+    """New table and column definitions can also claim an existing index name."""
+    before = _model("AB", "a_b")
+    before.field_states["c"] = FieldState("c", "IntField", index=True)
+    after = _model("AB", "a_b")
+    after.field_states["c"] = FieldState("c", "IntField")
+    target = _model("A", "a")
+    target.field_states["code"] = FieldState(
+        "code",
+        "IntField",
+        index=True,
+        db_column="b_c",
+        null=True,
+    )
+    old = _ps(before) if new_table else _ps(before, _model("A", "a"))
+    new = _ps(after, target)
+    changes = diff_states(old, new)
+    assert [op.db_table for op in changes] == ["a_b", "a"]
+    for op in changes:
+        op.mutate_state(old)
+    assert diff_states(old, new) == []
+
+
+def test_independent_check_constraint_does_not_reserve_an_index_name():
+    """Only constraints on the same table compete for a CHECK's name."""
+    a, b = _model("A", "a"), _model("B", "b")
+    a.constraints = [ConstraintState(kind="check", check="id > 0", name="shared")]
+    b.constraints = [ConstraintState(kind="unique", columns=("id",), name="shared")]
+    assert diff_states(ProjectState(), _ps(a, b))

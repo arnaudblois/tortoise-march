@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import DATABASE_URL
 from tortoisemarch import makemigrations as mm
 from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.makemigrations import (
@@ -33,7 +34,7 @@ async def run_makemigrations(migrations_dir, *, check_only: bool = False) -> Non
 
     tortoise_orm = {
         "connections": {
-            "default": "postgres://postgres:test@localhost:5445/testdb",
+            "default": DATABASE_URL,
         },
         "apps": {"models": {"models": ["models"], "default_connection": "default"}},
     }
@@ -56,7 +57,7 @@ async def run_makemigrations_with_modules(
         importlib.import_module(mod)
     tortoise_orm = {
         "connections": {
-            "default": "postgres://postgres:test@localhost:5445/testdb",
+            "default": DATABASE_URL,
         },
         "apps": {
             label: {"models": mods, "default_connection": "default"}
@@ -1043,3 +1044,28 @@ async def test_makemigrations_check_only_errors(tmp_path: Path):
     all_py_names = {p.name for p in migrations_dir.glob("*.py")}
     assert all_py_names == {"__init__.py", "0001_initial.py"}
     sys.path.remove(str(tmp_path))
+
+
+@pytest.mark.parametrize("empty", [False, True])
+async def test_check_only_preserves_checkout(tmp_path, monkeypatch, *, empty):
+    """Check-only must leave both a missing directory and an empty package alone."""
+    monkeypatch.syspath_prepend(str(tmp_path))
+    (tmp_path / "models.py").write_text(
+        "from tortoise import models\nclass Entry(models.Model): pass\n",
+    )
+    config = {
+        "connections": {"default": DATABASE_URL},
+        "apps": {"models": {"models": ["models"], "default_connection": "default"}},
+    }
+    directory = tmp_path / "migrations"
+    with pytest.raises(InvalidMigrationError, match=r"0001_initial\.py"):
+        await makemigrations(config, directory, check_only=True, empty=empty)
+    assert not directory.exists()
+
+    directory.mkdir()
+    initializer = directory / "__init__.py"
+    initializer.touch()
+    with pytest.raises(InvalidMigrationError, match=r"0001_initial\.py"):
+        await makemigrations(config, directory, check_only=True, empty=empty)
+    assert initializer.read_bytes() == b""
+    assert list(directory.iterdir()) == [initializer]

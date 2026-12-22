@@ -1062,3 +1062,42 @@ def test_model_rename_tracks_default_named_indexes_and_field_unique_constraints(
     assert rename.constraint_renames == [
         ("author_email_uniq", "writer_email_uniq"),
     ]
+
+
+def test_unchanged_table_identifies_renamed_class_before_other_candidates():
+    """A similar-looking model must not steal a known table during batch renames."""
+    fields = [("id", "IntField", {"primary_key": True}), ("name", "TextField", {})]
+    old = project(
+        {
+            "Author": model("Author", fields, db_table="author"),
+            "Customer": model("Customer", fields, db_table="customer"),
+        },
+    )
+    new = project(
+        {
+            "Buyer": model("Buyer", fields, db_table="customer"),
+            "Writer": model("Writer", fields, db_table="writer"),
+        },
+    )
+    operations = diff_states(old, new)
+    assert [(op.old_name, op.new_name) for op in operations] == [
+        ("Author", "Writer"),
+        ("Customer", "Buyer"),
+    ]
+    for op in operations:
+        op.mutate_state(old)
+    assert diff_states(old, new) == []
+
+
+def test_dropping_one_of_two_named_indexes_preserves_the_other():
+    """State replay should match the index selected by name in PostgreSQL."""
+    fields = [("title", "CharField", {"max_length": 100})]
+    keep = IndexState(columns=("title",), name="keep_idx")
+    drop = IndexState(columns=("title",), name="drop_idx")
+    old = project({"Book": model("Book", fields, indexes=[keep, drop])})
+    new = project({"Book": model("Book", fields, indexes=[keep])})
+    (op,) = diff_states(old, new)
+    assert isinstance(op, RemoveIndex)
+    assert op.name == "drop_idx"
+    op.mutate_state(old)
+    assert diff_states(old, new) == []

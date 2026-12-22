@@ -58,6 +58,7 @@ class BaseMigration:
         """
         target.model_states = deepcopy(source.model_states)
         target.extensions = deepcopy(source.extensions)
+        target.many_to_many = deepcopy(source.many_to_many)
 
     @classmethod
     async def apply(
@@ -112,20 +113,22 @@ class BaseMigration:
             msg = "BaseMigration.unapply requires previous_state when state is tracked."
             raise InvalidMigrationError(msg)
 
+        # Only a data operation consults historical models. Save the schema
+        # at each such boundary instead of copying the entire project after
+        # every column or index change. RunPython itself leaves state unchanged.
         snapshots: list[ProjectState] = []
-        working_state = deepcopy(previous_state)
-        for op in ops:
-            op.mutate_state(working_state)
-            snapshots.append(deepcopy(working_state))
+        if any(isinstance(op, RunPython) for op in ops):
+            working_state = deepcopy(previous_state)
+            for op in ops:
+                if isinstance(op, RunPython):
+                    snapshots.append(deepcopy(working_state))
+                else:
+                    op.mutate_state(working_state)
 
-        for op, snapshot in zip(
-            reversed(ops),
-            reversed(snapshots),
-            strict=True,
-        ):
+        for op in reversed(ops):
             if isinstance(op, RunPython):
                 with historical_apps_from_state(
-                    snapshot,
+                    snapshots.pop(),
                     connection_name=connection_name,
                 ) as apps:
                     await op.unapply(conn, schema_editor, apps=apps)

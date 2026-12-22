@@ -26,8 +26,8 @@ def test_add_non_nullable_no_default_on_existing_table_raises():
         "Cannot generate migration:\n"
         "You added a non-nullable field without a default "
         "(cannot backfill existing rows).\n"
-        "Note: Python defaults (e.g. timezone.now) are not database defaults "
-        "and cannot backfill existing rows automatically.\n"
+        "Callable Python defaults (e.g. timezone.now) "
+        "cannot backfill existing rows automatically.\n"
         "Fix by adding a default or use this safe sequence:\n"
         "  1) Add the field as nullable.\n"
         "  2) Create a data migration to backfill it "
@@ -133,16 +133,27 @@ def test_alter_nullable_to_non_nullable_without_default_prompts_and_allows_on_ye
     assert "User.phone" in out
 
 
-def test_alter_nullable_to_non_nullable_with_default_is_allowed():
-    """Altering a field to non-nullable with a default is safe."""
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"default": ""},
+        {"db_default": {"kind": "literal", "value": ""}},
+        {"default": "unknown", "db_default": {"kind": "none"}},
+    ],
+)
+def test_not_null_still_requires_backfill_with_default(options, monkeypatch, capsys):
+    """Neither kind of default can replace existing NULLs during an alter."""
     op = AlterField(
         model_name="User",
         db_table="user",
         field_name="phone",
         old_options={"null": True},
-        new_options={"null": False, "default": ""},
+        new_options={"null": False, **options},
     )
-    _validate_non_nullable_adds_and_warn_alters([op])  # should not raise
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    with pytest.raises(InvalidMigrationError, match="Backfill NULL"):
+        _validate_non_nullable_adds_and_warn_alters([op])
+    assert "Defaults do not change existing NULL values" in capsys.readouterr().out
 
 
 def test_default_callable_is_not_accepted_and_should_raise():

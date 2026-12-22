@@ -1,19 +1,25 @@
 """Apply unapplied migrations, or render their SQL, for TortoiseMarch."""
 
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
+from types import ModuleType
 from typing import Any
+from urllib.parse import urlsplit
 
 import asyncpg
 import click
 from tortoise import Tortoise
+from tortoise.transactions import in_transaction
 
 from tortoisemarch.base import BaseMigration
 from tortoisemarch.conf import resolve_runtime_config
 from tortoisemarch.exceptions import (
     ConfigError,
     InvalidMigrationError,
+    MigrationApplyError,
     MigrationConnectionError,
 )
 from tortoisemarch.loader import (
@@ -37,17 +43,22 @@ def _coerce_sql_statements(statements: str | list[str] | None) -> list[str]:
 
 
 def _format_db_target(conf: dict | None) -> str:
-    """Best-effort extraction of the DB target string for error messages."""
-    default_conn: Any = (conf or {}).get("connections", {}).get("default")
-    if isinstance(default_conn, str):
-        return default_conn
-    if isinstance(default_conn, dict):
-        host = default_conn.get("host", "localhost")
-        port = default_conn.get("port", "5432")
-        user = default_conn.get("user", "postgres")
-        database = default_conn.get("database", default_conn.get("dbname", ""))
-        return f"postgresql://{user}@{host}:{port}/{database}"
-    return "<unknown>"
+    """Describe the target without copying passwords or URL options into logs."""
+    default = (conf or {}).get("connections", {}).get("default")
+    if isinstance(default, str):
+        try:
+            url = urlsplit(default)
+            host, port, database = url.hostname, url.port, url.path.lstrip("/")
+        except ValueError:
+            return "<unknown>"
+    elif isinstance(default, dict):
+        credentials = default.get("credentials", default)
+        host = credentials.get("host")
+        port = credentials.get("port")
+        database = credentials.get("database", credentials.get("dbname", ""))
+    else:
+        return "<unknown>"
+    return f"{host or 'localhost'}:{port or 5432}/{database}"
 
 
 @asynccontextmanager
@@ -72,18 +83,43 @@ def resolve_target_name(target: str, all_names: list[str]) -> str:
     return matches[0]
 
 
-def _prefixed_name(label: str | None, stem: str) -> str:
-    """Return a recorder name prefixed with the include label."""
-    return f"{label}:{stem}" if label else stem
+@dataclass(frozen=True)
+class _MigrationFile:
+    """One file in the ordered plan, including its namespace in the recorder."""
+
+    name: str
+    path: Path
+
+    @cached_property
+    def source(self) -> bytes:
+        # Keep a single snapshot for verification, replay and execution. A
+        # concurrent edit must never produce a record for different code.
+        return self.path.read_bytes()
+
+    @cached_property
+    def checksum(self) -> str:
+        return sha256(self.source).hexdigest()
+
+    @cached_property
+    def module(self) -> ModuleType:
+        return import_module_from_path(
+            self.path,
+            f"tm_mig_{safe_module_fragment(self.name)}",
+            source=self.source,
+        )
+
+    def load_class(self) -> type:
+        """Validate the migration entry point, including in fake mode."""
+        migration = getattr(self.module, "Migration", None)
+        if not isinstance(migration, type):
+            msg = f"Migration file '{self.path.name}' has no 'Migration' class."
+            raise InvalidMigrationError(msg)
+        return migration
 
 
 def migration_checksum(path: Path) -> str:
-    """Return the sha256 checksum for a migration file.
-
-    We hash raw bytes so we detect any content edit. This keeps migration
-    history immutable once a migration has been recorded as applied.
-    """
-    return sha256(path.read_bytes()).hexdigest()
+    """Return the SHA-256 checksum of the unmodified migration source."""
+    return _MigrationFile(path.stem, path).checksum
 
 
 def validate_applied_migration_checksums(
@@ -165,63 +201,49 @@ def _current_applied_index(applied: set[str], all_names: list[str]) -> int:
     return current_idx
 
 
-def _load_state_for_names(
-    ordered_names: list[str],
-    *,
-    name_to_file: dict[str, Path],
-    name_to_label: dict[str, str | None],
-) -> ProjectState:
-    """Rebuild the project state for the given ordered migration names."""
+def _replay(files: list[_MigrationFile]) -> ProjectState:
+    """Reconstruct the state after the given prefix of the migration history."""
     state = ProjectState()
-    for index, name in enumerate(ordered_names):
-        file = name_to_file[name]
-        label = name_to_label[name]
-        prefix = safe_module_fragment(label) if label else "main"
-        module = import_module_from_path(
-            file,
-            f"tm_mig_state_{index}_{prefix}_{file.stem}",
-        )
-        apply_migration_to_state(state, module)
+    for file in files:
+        apply_migration_to_state(state, file.module)
     return state
 
 
-def _migration_sources(
-    *,
-    location: Path,
-    include_locations: list[dict[str, Any]],
-) -> list[tuple[str | None, Path]]:
-    """Return the ordered migration sources used for resolution and replay."""
-    sources: list[tuple[str | None, Path]] = [
-        (entry["label"], entry["path"]) for entry in include_locations
-    ]
-    sources.append((None, Path(location)))
-    return sources
-
-
 def _collect_migration_files(
-    *,
     location: Path,
     include_locations: list[dict[str, Any]],
-) -> tuple[list[str], dict[str, Path], dict[str, str | None]]:
-    """Collect migration names, files, and include labels across all sources."""
-    all_names: list[str] = []
-    name_to_file: dict[str, Path] = {}
-    name_to_label: dict[str, str | None] = {}
-
-    for label, path in _migration_sources(
-        location=location,
-        include_locations=include_locations,
-    ):
-        for file in iter_migration_files(path):
-            name = _prefixed_name(label, file.stem)
-            if name in name_to_file:
+) -> dict[str, _MigrationFile]:
+    """Preserve include order and qualify names once, before planning a route."""
+    sources = [(entry["label"], entry["path"]) for entry in include_locations]
+    sources.append((None, location))
+    files = {}
+    for label, directory in sources:
+        for path in iter_migration_files(directory):
+            name = f"{label}:{path.stem}" if label else path.stem
+            if name in files:
                 msg = f"Duplicate migration name detected: {name}"
                 raise InvalidMigrationError(msg)
-            all_names.append(name)
-            name_to_file[name] = file
-            name_to_label[name] = label
+            files[name] = _MigrationFile(name, path)
+    return files
 
-    return all_names, name_to_file, name_to_label
+
+async def _render_sql(file: _MigrationFile, conn, *, reverse: bool) -> str:
+    """Use the same preview protocol for show-sql and both migrate directions."""
+    migration = file.load_class()
+    if reverse:
+        method = (
+            "unapply_to_sql"
+            if issubclass(migration, BaseMigration)
+            else "to_sql_unapply"
+        )
+    else:
+        method = "to_sql"
+    render = getattr(migration, method, None)
+    if not callable(render):
+        kind = "rollback SQL" if reverse else "SQL"
+        return f"-- No {kind} preview for custom migration"
+    statements = await render(conn, PostgresSchemaEditor())
+    return "\n".join(_coerce_sql_statements(statements))
 
 
 async def show_migration_sql(
@@ -248,51 +270,100 @@ async def show_migration_sql(
         tortoise_conf={},
         location=location,
     )
-    all_names, name_to_file, name_to_label = _collect_migration_files(
-        location=location,
-        include_locations=include_locations,
-    )
-    resolved_name = resolve_target_name(migration_name, all_names)
-    file = name_to_file[resolved_name]
-    label = name_to_label[resolved_name]
-    prefix = safe_module_fragment(label) if label else "main"
-    module = import_module_from_path(
-        file,
-        f"tm_mig_show_{prefix}_{file.stem}",
-    )
-    Migration = getattr(module, "Migration", None)  # noqa: N806
-    if Migration is None:
-        msg = f"Migration file '{file.name}' has no 'Migration' class."
-        raise InvalidMigrationError(msg)
-
-    schema_editor = PostgresSchemaEditor()
-    if issubclass(Migration, BaseMigration):
-        statements = await (
-            Migration.unapply_to_sql(None, schema_editor)
-            if reverse
-            else Migration.to_sql(None, schema_editor)
-        )
-    else:
-        method_name = "to_sql_unapply" if reverse else "to_sql"
-        render = getattr(Migration, method_name, None)
-        if render is None or not callable(render):
-            statements = [
-                (
-                    "-- No rollback SQL preview for custom migration"
-                    if reverse
-                    else "-- No SQL preview for custom migration"
-                ),
-            ]
-        else:
-            statements = _coerce_sql_statements(await render(None, schema_editor))
-
-    text = "\n".join(statements)
+    files = _collect_migration_files(location, include_locations)
+    name = resolve_target_name(migration_name, list(files))
+    text = await _render_sql(files[name], None, reverse=reverse)
     if text:
         click.echo(text)
     return text
 
 
-async def migrate(  # noqa: C901, PLR0912, PLR0913, PLR0915
+async def _preview_route(route: list[_MigrationFile], *, reverse: bool) -> str:
+    """Preview a route without running data migrations or changing the recorder."""
+    conn = Tortoise.get_connection("default")
+    previews = []
+    for file in route:
+        click.echo(
+            f"⏪ Rolling back {file.name}" if reverse else f"🚀 Migration {file.name}",
+        )
+        text = await _render_sql(file, conn, reverse=reverse)
+        if text:
+            click.echo(text)
+            previews.append(text)
+        click.echo(f"💡 {file.name} SQL displayed (not executed)")
+    return "\n".join(previews)
+
+
+async def _fake_route(
+    route: list[_MigrationFile],
+    *,
+    reverse: bool,
+    rewrite_history: bool,
+) -> None:
+    """Commit a recorder-only change as one unit, including any history reset."""
+    async with in_transaction("default"):
+        if rewrite_history:
+            click.secho(
+                "⚠️  Rewriting migration recorder history (--rewrite-history). "
+                "Use this only in development.",
+                fg="yellow",
+            )
+            await MigrationRecorder.clear_all()
+        for file in route:
+            # Load each class even in fake mode so a broken file cannot be
+            # marked applied. Never call apply, unapply or a RunPython hook.
+            file.load_class()
+            if reverse:
+                await MigrationRecorder.unrecord_applied(file.name)
+            else:
+                await MigrationRecorder.record_applied(file.name, file.checksum)
+    status = "unapplied" if reverse else "applied"
+    for file in route:
+        click.echo(f"⚡️ Marked {file.name} as {status} (fake)")
+
+
+async def _execute_route(
+    route: list[_MigrationFile],
+    history: list[_MigrationFile],
+    *,
+    reverse: bool,
+) -> None:
+    """Commit each migration and its recorder entry in the same transaction."""
+    state = _replay(history)
+    editor = PostgresSchemaEditor()
+    for file in route:
+        migration = file.load_class()
+        click.echo(
+            f"⏪ Rolling back {file.name}" if reverse else f"🚀 Migration {file.name}",
+        )
+        kwargs = {}
+        if issubclass(migration, BaseMigration):
+            kwargs["state"] = state
+        if reverse:
+            history.pop()
+            previous = _replay(history)
+            if issubclass(migration, BaseMigration):
+                kwargs["previous_state"] = previous
+
+        try:
+            async with in_transaction("default") as tx:
+                if reverse:
+                    await migration.unapply(tx, editor, **kwargs)
+                    await MigrationRecorder.unrecord_applied(file.name)
+                else:
+                    await migration.apply(tx, editor, **kwargs)
+                    await MigrationRecorder.record_applied(file.name, file.checksum)
+        except asyncpg.PostgresError as exc:
+            msg = f"Migration {file.name} failed: {exc}"
+            raise MigrationApplyError(msg) from exc
+        if reverse:
+            state = previous
+            click.echo(f"✅ Rolled back {file.name}")
+        else:
+            click.echo(f"✅ Migration {file.name} applied")
+
+
+async def migrate(  # noqa: PLR0913
     tortoise_conf: dict | None = None,
     location: Path | None = None,
     *,
@@ -309,17 +380,18 @@ async def migrate(  # noqa: C901, PLR0912, PLR0913, PLR0915
         sql: If True, print and return the SQL that would run (no execution).
         fake: If True, mark migrations as applied/unapplied without running them.
         target: Optional migration name/number to migrate to (forward/backward).
-        rewrite_history: If True, clear recorded migration history before
-            planning and then re-record from current files while faking. This is
-            intended for local development only.
+        rewrite_history: If True, plan from an empty history and atomically
+            replace the recorder with the selected files. Requires fake mode
+            and is intended for local development only.
 
     Returns:
         Concatenated SQL string when `sql=True`, otherwise `None`.
 
-    Exceptions:
+    Raises:
         ConfigError: If options are invalid (e.g., sql and fake together).
         InvalidMigrationError: If a migration module is malformed.
         MigrationConnectionError: If the database is unreachable.
+        MigrationApplyError: If PostgreSQL rejects a migration statement.
 
     """
     if sql and fake:
@@ -334,188 +406,48 @@ async def migrate(  # noqa: C901, PLR0912, PLR0913, PLR0915
         location=location,
     )
 
-    sql_accum: list[str] = []
+    files = _collect_migration_files(location, include_locations)
+    all_names = list(files)
+    target_name = resolve_target_name(target, all_names) if target else None
+    checksums = {name: file.checksum for name, file in files.items()}
 
     try:
         async with tortoise_context(tortoise_conf):
-            conn = Tortoise.get_connection("default")
-            schema_editor = PostgresSchemaEditor()
+            if not sql:
+                await MigrationRecorder.ensure_table()
 
-            await MigrationRecorder.ensure_table()
-            applied_checksums = await MigrationRecorder.list_applied_with_checksums()
-            applied = set(applied_checksums)
+            applied = {}
+            if not rewrite_history and (not sql or await MigrationRecorder.exists()):
+                applied = await MigrationRecorder.list_applied_with_checksums()
+                validate_applied_migration_checksums(applied, checksums)
 
-            all_names, name_to_file, name_to_label = _collect_migration_files(
-                location=Path(location),
-                include_locations=include_locations,
-            )
+            direction, names = plan_route(set(applied), all_names, target_name)
+            route = [files[name] for name in names]
+            reverse = direction == "backward"
 
-            current_checksums = {
-                name: migration_checksum(file) for name, file in name_to_file.items()
-            }
-            if rewrite_history:
-                click.secho(
-                    "⚠️  Rewriting migration recorder history "
-                    "(--rewrite-history). "
-                    "Use this only in development.",
-                    fg="yellow",
-                )
-                await MigrationRecorder.clear_all()
-                applied_checksums = {}
-                applied = set()
-            else:
-                validate_applied_migration_checksums(
-                    applied_checksums,
-                    current_checksums,
-                )
-            target_name = resolve_target_name(target, all_names) if target else None
-
-            direction, names = plan_route(applied, all_names, target_name)
-            current_idx = _current_applied_index(applied, all_names)
-
-            if direction == "noop":
+            if direction == "noop" and not rewrite_history:
                 if target_name is None:
                     click.echo("✅ No pending migrations.")
                 else:
                     click.echo(f"✅ Already at migration {target_name}")
-                return "" if sql else None
-
-            if direction == "forward":
-                state = _load_state_for_names(
-                    all_names[: current_idx + 1],
-                    name_to_file=name_to_file,
-                    name_to_label=name_to_label,
+            elif sql:
+                return await _preview_route(route, reverse=reverse)
+            elif fake:
+                await _fake_route(
+                    route,
+                    reverse=reverse,
+                    rewrite_history=rewrite_history,
                 )
-                for name in names:
-                    file = name_to_file[name]
-                    label = name_to_label[name]
-                    click.echo(f"🚀 Migration {name}")
-
-                    prefix = safe_module_fragment(label) if label else "main"
-                    module = import_module_from_path(
-                        file,
-                        f"tm_mig_run_{prefix}_{file.stem}",
-                    )
-                    Migration = getattr(module, "Migration", None)  # noqa: N806
-                    if Migration is None:
-                        msg = f"Migration file '{file.name}' has no 'Migration' class."
-                        raise InvalidMigrationError(msg)
-
-                    if fake:
-                        await MigrationRecorder.record_applied(
-                            name,
-                            current_checksums[name],
-                        )
-                        click.echo(f"⚡️ Marked {name} as applied (fake)")
-                        continue
-
-                    if sql:
-                        statements = await Migration.to_sql(conn, schema_editor)
-                        text = "\n".join(statements)
-                        if text:
-                            click.echo(text)
-                            sql_accum.append(text)
-                        click.echo(
-                            f"💡 Migration {name} SQL displayed (not executed)",
-                        )
-                        continue
-
-                    async with conn._in_transaction():  # noqa: SLF001
-                        tx = Tortoise.get_connection("default")
-                        if issubclass(Migration, BaseMigration):
-                            await Migration.apply(
-                                tx,
-                                schema_editor,
-                                state=state,
-                                connection_name="default",
-                            )
-                        else:
-                            await Migration.apply(tx, schema_editor)
-                        await MigrationRecorder.record_applied(
-                            name,
-                            current_checksums[name],
-                        )
-                    click.echo(f"✅ Migration {name} applied")
             else:
-                state = _load_state_for_names(
-                    all_names[: current_idx + 1],
-                    name_to_file=name_to_file,
-                    name_to_label=name_to_label,
-                )
-                for name in names:
-                    file = name_to_file[name]
-                    label = name_to_label[name]
-                    click.echo(f"⏪ Rolling back {name}")
-
-                    prefix = safe_module_fragment(label) if label else "main"
-                    module = import_module_from_path(
-                        file,
-                        f"tm_mig_run_{prefix}_{file.stem}",
-                    )
-                    Migration = getattr(module, "Migration", None)  # noqa: N806
-                    if Migration is None:
-                        msg = f"Migration file '{file.name}' has no 'Migration' class."
-                        raise InvalidMigrationError(msg)
-
-                    if sql:
-                        if issubclass(Migration, BaseMigration):
-                            statements = await Migration.unapply_to_sql(
-                                conn,
-                                schema_editor,
-                            )
-                        else:
-                            render_unapply = getattr(Migration, "to_sql_unapply", None)
-                            if render_unapply is None or not callable(render_unapply):
-                                statements = [
-                                    "-- No rollback SQL preview for custom migration",
-                                ]
-                            else:
-                                statements = _coerce_sql_statements(
-                                    await render_unapply(conn, schema_editor),
-                                )
-                        sql_accum.extend(statements)
-                        for stmt in statements:
-                            click.echo(stmt)
-                        click.echo(f"💡 Rollback {name} SQL displayed (not executed)")
-                        continue
-
-                    if fake:
-                        await MigrationRecorder.unrecord_applied(name)
-                        click.echo(f"⚡️ Marked {name} as unapplied (fake)")
-                        continue
-
-                    previous_state = _load_state_for_names(
-                        all_names[: all_names.index(name)],
-                        name_to_file=name_to_file,
-                        name_to_label=name_to_label,
-                    )
-                    async with conn._in_transaction():  # noqa: SLF001
-                        tx = Tortoise.get_connection("default")
-                        if issubclass(Migration, BaseMigration):
-                            await Migration.unapply(
-                                tx,
-                                schema_editor,
-                                state=state,
-                                previous_state=previous_state,
-                                connection_name="default",
-                            )
-                        else:
-                            await Migration.unapply(tx, schema_editor)
-                        await MigrationRecorder.unrecord_applied(name)
-                    state = previous_state
-                    click.echo(f"✅ Rolled back {name}")
-
+                # plan_route checked that the applied files form a contiguous prefix.
+                history = [files[name] for name in all_names[: len(applied)]]
+                await _execute_route(route, history, reverse=reverse)
     except (OSError, asyncpg.PostgresError) as exc:
-        target = _format_db_target(tortoise_conf)
         msg = (
-            "Could not connect to the database for migrations.\n\n"
-            f"Target: {target}\n"
-            f"Underlying error: {exc.__class__.__name__}: {exc}\n\n"
-            "Check that:\n"
-            "  • the PostgreSQL server is running,\n"
-            "  • the host/port in your Tortoise config are correct,\n"
-            "  • any Docker containers / tunnels are up."
+            "Could not connect to the database for migrations.\n"
+            f"Target: {_format_db_target(tortoise_conf)}\n"
+            f"Underlying error: {exc.__class__.__name__}: {exc}"
         )
         raise MigrationConnectionError(msg) from exc
 
-    return "\n".join(sql_accum) if sql else None
+    return "" if sql else None

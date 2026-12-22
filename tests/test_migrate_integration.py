@@ -8,16 +8,19 @@ from pathlib import Path
 import pytest
 from tortoise import Tortoise
 
+from tests.conftest import DATABASE_URL
 from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.makemigrations import makemigrations
 from tortoisemarch.migrate import migrate, tortoise_context
 from tortoisemarch.recorder import MigrationRecorder
 
+pytestmark = pytest.mark.postgres
+
 
 def _tortoise_conf(models_module: str = "models") -> dict:
     """Return a test Tortoise config."""
     return {
-        "connections": {"default": "postgres://postgres:test@localhost:5445/testdb"},
+        "connections": {"default": DATABASE_URL},
         "apps": {
             "models": {
                 "models": [models_module],
@@ -90,10 +93,7 @@ async def test_migrate_roundtrip_with_exact_sql(tmp_path: Path):  # noqa: PLR091
     # Preview SQL and assert exact string
     sql = await migrate(tortoise_conf=tortoise_orm, location=migrations_dir, sql=True)
     assert sql == (
-        'CREATE TABLE "book" ('
-        '"id" UUID PRIMARY KEY, '
-        '"title" VARCHAR(200) NOT NULL'
-        ");"
+        'CREATE TABLE "book" ("id" UUID PRIMARY KEY, "title" VARCHAR(200) NOT NULL);'
     )
 
     # Apply migration
@@ -130,7 +130,7 @@ async def test_migrate_roundtrip_with_exact_sql(tmp_path: Path):  # noqa: PLR091
     assert sql == (
         'CREATE TABLE "author" ('
         '"id" UUID PRIMARY KEY, '
-        '"is_superuser" BOOLEAN NOT NULL DEFAULT FALSE, '
+        '"is_superuser" BOOLEAN NOT NULL, '
         '"name" VARCHAR(200) NOT NULL'
         ");"
     )
@@ -165,7 +165,8 @@ async def test_migrate_roundtrip_with_exact_sql(tmp_path: Path):  # noqa: PLR091
 
     sql = await migrate(tortoise_conf=tortoise_orm, location=migrations_dir, sql=True)
     assert sql == (
-        'ALTER TABLE "author" ADD COLUMN "active" BOOLEAN NOT NULL DEFAULT TRUE;'
+        'ALTER TABLE "author" ADD COLUMN "active" BOOLEAN NOT NULL DEFAULT TRUE;\n'
+        'ALTER TABLE "author" ALTER COLUMN "active" DROP DEFAULT;'
     )
 
     # Apply and check defaults/data
@@ -209,7 +210,8 @@ async def test_migrate_roundtrip_with_exact_sql(tmp_path: Path):  # noqa: PLR091
     # Note: null=True -> no NOT NULL in SQL
     assert sql == (
         'ALTER TABLE "book" ADD COLUMN '
-        '"author_id" UUID REFERENCES "author" ("id") ON DELETE CASCADE;'
+        '"author_id" UUID CONSTRAINT "book_author_id_fkey" '
+        'REFERENCES "author" ("id") ON DELETE CASCADE;'
     )
 
     # Apply and verify FK works + existing data survives
@@ -929,7 +931,7 @@ async def test_migrate_to_target_forward_and_backward(tmp_path: Path):  # noqa: 
     )
 
     conf = {
-        "connections": {"default": "postgres://postgres:test@localhost:5445/testdb"},
+        "connections": {"default": DATABASE_URL},
         "apps": {
             "models": {
                 "models": ["placeholder_models"],
@@ -1074,7 +1076,7 @@ async def test_migrate_raises_if_applied_file_is_modified(tmp_path: Path):
     )
 
     conf = {
-        "connections": {"default": "postgres://postgres:test@localhost:5445/testdb"},
+        "connections": {"default": DATABASE_URL},
         "apps": {
             "models": {
                 "models": ["placeholder_models"],
@@ -1092,3 +1094,52 @@ async def test_migrate_raises_if_applied_file_is_modified(tmp_path: Path):
         await migrate(tortoise_conf=conf, location=migrations_dir)
 
     sys.path.remove(str(tmp_path))
+
+
+async def test_first_preview_leaves_database_empty(tmp_path):
+    """Previewing a new project should work without permission to create tables."""
+    conf = _tortoise_conf("tests.models")
+    (tmp_path / "0001_initial.py").write_text(
+        "class Migration:\n"
+        "    @staticmethod\n"
+        "    async def to_sql(conn, schema_editor):\n"
+        '        return "SELECT 1;"\n',
+    )
+    assert await migrate(conf, tmp_path, sql=True) == "SELECT 1;"
+    async with tortoise_context(conf):
+        assert not await MigrationRecorder.exists()
+
+
+async def test_rewrite_history_is_atomic(tmp_path):
+    """A bad target or a broken later migration must preserve every original row."""
+    conf = _tortoise_conf("tests.models")
+    initial = tmp_path / "0001_initial.py"
+    initial.write_text("class Migration: pass\n")
+    await migrate(conf, tmp_path, fake=True)
+    async with tortoise_context(conf):
+        original = await MigrationRecorder.list_applied_with_checksums()
+    initial.write_text("class Migration: pass  # updated\n")
+    later = tmp_path / "0002_change.py"
+    later.write_text("# Missing Migration class\n")
+
+    for target in ("9999", None):
+        with pytest.raises(InvalidMigrationError):
+            await migrate(
+                conf,
+                tmp_path,
+                fake=True,
+                rewrite_history=True,
+                target=target,
+            )
+        async with tortoise_context(conf):
+            assert await MigrationRecorder.list_applied_with_checksums() == original
+
+    later.write_text("class Migration: pass\n")
+    await migrate(conf, tmp_path, fake=True, rewrite_history=True)
+    async with tortoise_context(conf):
+        updated = await MigrationRecorder.list_applied_with_checksums()
+        assert list(updated) == ["0001_initial", "0002_change"]
+        assert updated["0001_initial"] != original["0001_initial"]
+    await migrate(conf, tmp_path, fake=True, target="0001")
+    async with tortoise_context(conf):
+        assert await MigrationRecorder.list_applied() == ["0001_initial"]

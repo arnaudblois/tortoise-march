@@ -1,4 +1,4 @@
-"""Test that operations are correctly updating the ProjectSState."""
+"""Test how operations render SQL and update ProjectState."""
 
 from enum import Enum
 
@@ -31,6 +31,7 @@ from tortoisemarch.operations import (
     RenameField,
     RenameModel,
     RunPython,
+    physical_fk_constraint_name,
 )
 from tortoisemarch.schema_editor import PostgresSchemaEditor
 
@@ -755,6 +756,25 @@ async def test_remove_constraint_rollback_uses_fk_hints_and_custom_column_map():
     ]
 
 
+async def test_old_unnamed_constraint_rollback_uses_the_name_actually_created():
+    """Old files could save an author_id name hint while emitting author in SQL."""
+    add = AddConstraint(
+        model_name="Book",
+        db_table="book",
+        constraint=ConstraintState(kind="unique", columns=("author", "title")),
+        name="book_author_id_title_uniq",
+        fk_fields=("author",),
+    )
+    editor = PostgresSchemaEditor()
+    assert await add.to_sql(None, editor) == [
+        'ALTER TABLE "book" ADD CONSTRAINT "book_author_title_uniq" '
+        'UNIQUE ("author_id", "title");',
+    ]
+    assert await add.to_sql_unapply(None, editor) == [
+        'ALTER TABLE "book" DROP CONSTRAINT IF EXISTS "book_author_title_uniq";',
+    ]
+
+
 def test_add_constraint_to_code_is_deterministic():
     """Constraint operations should render deterministic migration code."""
     op = AddConstraint(
@@ -1008,3 +1028,15 @@ def test_renamemodel_mutate_state_renames_model_and_updates_fk_metadata():
 
     fk = state.model_states["Book"].field_states["author"]
     assert fk.options["related_table"] == "writer"
+
+
+def test_long_fk_names_use_the_full_utf8_identity():
+    """Common prefixes must not lose the distinguishing bytes in PostgreSQL."""
+    table = "organisation"
+    prefix = "雪" * 20
+    a = physical_fk_constraint_name(table, prefix + "a")
+    b = physical_fk_constraint_name(table, prefix + "b")
+    assert a != b
+    assert a == physical_fk_constraint_name(table, prefix + "a")
+    assert all(len(name.encode()) <= 63 for name in (a, b))  # noqa: PLR2004
+    assert physical_fk_constraint_name("book", "author_id") == "book_author_id_fkey"
