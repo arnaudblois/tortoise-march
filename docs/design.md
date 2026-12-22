@@ -208,4 +208,6 @@ use those same artifacts so builds never need publishing credentials.
   using `TEST_PYPI_API_TOKEN`. The run ID and attempt number distinguish
   retries. Only the build checkout gets the development suffix.
 - Published releases sign the distributions and use `uv publish` with PyPI
-  trusted publishing. Only this upload job can request a GitHub identity token.
+  trusted publishing. The upload job uses the `pypi` GitHub environment,
+  which must match the environment configured in PyPI's trusted publisher
+  for `ci.yml`. Only this upload job can request a GitHub identity token.

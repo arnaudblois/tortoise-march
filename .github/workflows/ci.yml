@@ -178,6 +178,7 @@ jobs:
   publish_pypi:
     if: github.event_name == 'release' && github.event.action == 'published'
     needs: [test, docs_build, package]
+    environment: pypi
     permissions:
       id-token: write
     runs-on: ubuntu-latest
