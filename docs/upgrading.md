@@ -118,6 +118,27 @@ changes. If you have already corrected the database by hand, see the procedure
 below. Rename a referenced column in a separate migration from changes to the
 local FK column or its enforcement.
 
+New migrations name foreign keys explicitly. Names longer than 63 UTF-8
+bytes include a digest of the full name, so columns with a common prefix
+remain distinguishable. Legacy migrations still let PostgreSQL choose
+the name, which may have a numeric suffix. Keep those files unchanged.
+
+When a new migration must drop a legacy key, its SQL preview includes a
+`DO` block. At execution it locks the table and finds the single-column
+foreign key by the physical column in PostgreSQL's catalog. If none or
+more than one matches, the migration fails and its transaction rolls back.
+Inspect the constraints with `\d` in `psql` and resolve the discrepancy
+in a reviewed migration. Reversing a change to an implicit key restores
+the foreign key rule. PostgreSQL may assign a different name.
+
+### Renaming legacy fields
+
+New alterations preserve index and uniqueness information independently
+of a field's legacy SQL default. An indexed `title` renamed to `subtitle`
+on `book` also renames `book_title_idx` to `book_subtitle_idx`. If an
+earlier migration already renamed only the column, inspect the existing
+object names and correct any mismatch in a new migration.
+
 ### Composite unique constraints
 
 If you removed a `unique_together` rule involving a relation or a custom

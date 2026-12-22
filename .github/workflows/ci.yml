@@ -17,6 +17,11 @@ jobs:
       fail-fast: false
       matrix:
         postgres: [16, 19]
+        python: ["3.13"]
+        include:
+          - postgres: 16
+            python: "3.12"
+            tortoise: "1.1.8"
 
     services:
       postgres:
@@ -43,7 +48,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.10"
-          python-version: "3.13"
+          python-version: ${{ matrix.python || '3.13' }}
           # Upload jobs have no checkout and should never restore a project cache.
           enable-cache: ${{ hashFiles('uv.lock') != '' }}
 
@@ -56,8 +61,18 @@ jobs:
       - name: Check formatting
         run: uv run --locked black --check src tests
 
-      - name: Run tests
+      - name: Run tests with locked dependencies
+        if: ${{ !matrix.tortoise }}
         run: uv run --locked pytest -q
+
+      - name: Run tests with the minimum supported Tortoise ORM
+        if: matrix.tortoise
+        env:
+          ORM_VERSION: ${{ matrix.tortoise }}
+        run: |
+          uv run --locked --with "tortoise-orm==$ORM_VERSION" python -c \
+            'import os, tortoise; assert tortoise.__version__ == os.environ["ORM_VERSION"]'
+          uv run --locked --with "tortoise-orm==$ORM_VERSION" python -m pytest -q
 
   docs_build:
     runs-on: ubuntu-latest

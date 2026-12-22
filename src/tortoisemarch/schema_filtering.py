@@ -38,11 +38,11 @@ def supports_type_change(old: str | None, new: str | None) -> bool:
 
 
 def uses_explicit_field_options(*options: dict[str, Any]) -> bool:
-    """Distinguish new alterations from the sparse payloads written by 0.1.0.
+    """Recognize unversioned alterations that predate the explicit flag.
 
-    Older migrations may supply a column override on just one side of an
-    alter. Only the explicit format can treat its absence as a rename back
-    to the default column. Code generation and replay must agree on this.
+    Older sparse migrations may supply a column override on just one side.
+    Only the explicit format treats its absence as a rename back to the
+    default column. Newly generated operations mark that format directly.
     """
     return any(
         opts.get("db_default") is not None

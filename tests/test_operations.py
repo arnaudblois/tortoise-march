@@ -31,6 +31,7 @@ from tortoisemarch.operations import (
     RenameField,
     RenameModel,
     RunPython,
+    physical_fk_constraint_name,
 )
 from tortoisemarch.schema_editor import PostgresSchemaEditor
 
@@ -1027,3 +1028,15 @@ def test_renamemodel_mutate_state_renames_model_and_updates_fk_metadata():
 
     fk = state.model_states["Book"].field_states["author"]
     assert fk.options["related_table"] == "writer"
+
+
+def test_long_fk_names_use_the_full_utf8_identity():
+    """Common prefixes must not lose the distinguishing bytes in PostgreSQL."""
+    table = "organisation"
+    prefix = "雪" * 20
+    a = physical_fk_constraint_name(table, prefix + "a")
+    b = physical_fk_constraint_name(table, prefix + "b")
+    assert a != b
+    assert a == physical_fk_constraint_name(table, prefix + "a")
+    assert all(len(name.encode()) <= 63 for name in (a, b))  # noqa: PLR2004
+    assert physical_fk_constraint_name("book", "author_id") == "book_author_id_fkey"

@@ -8,9 +8,11 @@ import re
 import textwrap
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import black
 import click
+from filelock import FileLock
 
 from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.loader import iter_migration_files
@@ -158,6 +160,11 @@ def preview_migration_filename(
     return filename
 
 
+def migration_lock(directory: Path) -> FileLock:
+    """Share one reentrant lock for CLI generation and direct writer calls."""
+    return FileLock(directory.resolve() / ".tortoisemarch.lock", is_singleton=True)
+
+
 def write_migration(
     operations: list,
     migrations_dir: str | Path,
@@ -179,16 +186,6 @@ def write_migration(
     """
     migrations_dir = Path(migrations_dir)
     migrations_dir.mkdir(parents=True, exist_ok=True)
-    (migrations_dir / "__init__.py").touch(exist_ok=True)
-
-    filename = preview_migration_filename(
-        operations,
-        migrations_dir,
-        name=name,
-        empty=empty,
-    )
-    path = migrations_dir / filename
-
     op_codes = [op.to_code() for op in operations]
 
     # Build import list dynamically from operations
@@ -245,28 +242,39 @@ def write_migration(
             + "    ]\n"
         )
 
-    header_doc = (
-        f'"""Migration {filename}.\n\n'
-        f'Generated {datetime.now(UTC).isoformat(timespec="seconds")} '
-        "by TortoiseMarch.\n"
-        '"""'
-    )
+    with migration_lock(migrations_dir):
+        (migrations_dir / "__init__.py").touch(exist_ok=True)
+        filename = preview_migration_filename(
+            operations,
+            migrations_dir,
+            name=name,
+            empty=empty,
+        )
+        path = migrations_dir / filename
+        header_doc = (
+            f'"""Migration {filename}.\n\n'
+            f'Generated {datetime.now(UTC).isoformat(timespec="seconds")} '
+            "by TortoiseMarch.\n"
+            '"""'
+        )
 
-    migration_block = textwrap.dedent(
-        "class Migration(BaseMigration):\n"
-        '\t"""Auto-generated migration."""\n'
-        f"\t{ops_block}",
-    )
+        migration_block = textwrap.dedent(
+            "class Migration(BaseMigration):\n"
+            '\t"""Auto-generated migration."""\n'
+            f"\t{ops_block}",
+        )
 
-    code = f"{header_doc}\n{import_block}\n{func_block}\n{migration_block}"
-    code = black.format_str(code, mode=black.Mode())
-    # A second generator may have selected this number while we formatted.
-    # Exclusive creation protects the file the other process just wrote.
-    try:
-        with path.open("x", encoding="utf-8") as migration:
-            migration.write(code)
-    except FileExistsError as error:
-        msg = f"Migration {filename} already exists. Re-run makemigrations."
-        raise InvalidMigrationError(msg) from error
+        code = f"{header_doc}\n{import_block}\n{func_block}\n{migration_block}"
+        code = black.format_str(code, mode=black.Mode())
+        # Publish only a complete file. Linking on the same filesystem is
+        # atomic and refuses to replace a file from a non-cooperating writer.
+        with TemporaryDirectory(dir=migrations_dir) as staging:
+            draft = Path(staging) / filename
+            draft.write_text(code, encoding="utf-8")
+            try:
+                path.hardlink_to(draft)
+            except FileExistsError as error:
+                msg = f"Migration {filename} already exists. Re-run makemigrations."
+                raise InvalidMigrationError(msg) from error
     click.echo(f"✅ Created migration {filename}")
     return str(path)

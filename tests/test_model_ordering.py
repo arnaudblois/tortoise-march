@@ -12,8 +12,14 @@ from hypothesis import strategies as st
 
 from tortoisemarch.differ import diff_states
 from tortoisemarch.exceptions import InvalidMigrationError
-from tortoisemarch.model_state import FieldState, ModelState, ProjectState
-from tortoisemarch.operations import CreateModel, RemoveModel
+from tortoisemarch.model_state import (
+    ConstraintState,
+    FieldState,
+    IndexState,
+    ModelState,
+    ProjectState,
+)
+from tortoisemarch.operations import CreateIndex, CreateModel, RemoveIndex, RemoveModel
 
 
 def _ps(*models: ModelState) -> ProjectState:
@@ -396,3 +402,51 @@ def test_create_model_column_order_is_stable_and_human_friendly():
 
     # FK fields are last
     assert cols[-1] == "owner"
+
+
+@given(st.permutations(["lookup_a", "lookup_b", "lookup_c"]))
+def test_permuted_schema_index_names_are_released_before_reuse(names):
+    """No step of a cross-table exchange can claim an occupied name."""
+
+    def indexed_models(indexes):
+        models = [_model(key, key.lower()) for key in "ABC"]
+        for model, name in zip(models, indexes, strict=True):
+            model.indexes = [IndexState(columns=("id",), name=name)]
+        return _ps(*models)
+
+    initial = sorted(names)
+    state, target = indexed_models(initial), indexed_models(names)
+    occupied = set(initial)
+    for op in diff_states(state, target):
+        if isinstance(op, RemoveIndex):
+            occupied.remove(op.name)
+        else:
+            assert isinstance(op, CreateIndex)
+            assert op.name not in occupied
+            occupied.add(op.name)
+        op.mutate_state(state)
+    assert occupied == set(names)
+    assert diff_states(state, target) == []
+
+
+def test_reject_duplicate_backing_index_names_before_writing():
+    """Unique constraints share the schema namespace with ordinary indexes."""
+    a, b = _model("A", "a"), _model("B", "b")
+    prefix = "雪" * 21
+    a.constraints = [ConstraintState(kind="unique", columns=("id",), name=prefix + "a")]
+    b.indexes = [IndexState(columns=("id",), name=prefix + "b")]
+    with pytest.raises(InvalidMigrationError, match="Conflicting PostgreSQL relation"):
+        diff_states(ProjectState(), _ps(a, b))
+
+
+def test_reject_cyclic_constraint_renames():
+    """Exchanging backing index names cannot be implemented as two renames."""
+
+    def constraints(first, second):
+        a, b = _model("A", "a"), _model("B", "b")
+        a.constraints = [ConstraintState(kind="unique", columns=("id",), name=first)]
+        b.constraints = [ConstraintState(kind="unique", columns=("id",), name=second)]
+        return _ps(a, b)
+
+    with pytest.raises(InvalidMigrationError, match="Overlapping constraint renames"):
+        diff_states(constraints("one", "two"), constraints("two", "one"))

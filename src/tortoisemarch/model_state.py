@@ -70,6 +70,8 @@ class FieldState:
     default_callable: str | None = None
     referenced_column: str | None = None  # physical override when different
     db_constraint: bool = True
+    # True only when the creating operation assigned a deterministic FK name.
+    named_fk: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a plain dict (stable for migrations/state files)."""
@@ -343,6 +345,7 @@ class ManyToManyState:
     db_constraint: bool = True
     on_delete: str = "CASCADE"
     managed: bool = True
+    named_fk: bool = False
 
     @property
     def key(self) -> str:
@@ -369,6 +372,7 @@ class ManyToManyState:
                     "db_column": key,
                     "related_table": table,
                     "db_constraint": self.db_constraint,
+                    "named_fk": self.named_fk,
                     "on_delete": self.on_delete,
                     "db_default": {"kind": "none"},
                 },

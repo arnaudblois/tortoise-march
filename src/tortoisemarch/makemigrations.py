@@ -6,6 +6,7 @@ A live database may have fewer applied migrations than the files on disk.
 """
 
 import copy
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,11 @@ from tortoisemarch.schema_filtering import (
     supports_type_change,
     uses_explicit_field_options,
 )
-from tortoisemarch.writer import preview_migration_filename, write_migration
+from tortoisemarch.writer import (
+    migration_lock,
+    preview_migration_filename,
+    write_migration,
+)
 
 
 def _has_db_initialisable_default(opts: dict[str, Any]) -> bool:
@@ -256,11 +261,11 @@ def _unsupported_alter_options(
 
     if (old.get("related_table"), new.get("related_table")) in table_renames:
         unsupported.discard("related_table")
-    if op.new_name or uses_explicit_field_options(old, new):
+    if op.new_name or op.explicit or uses_explicit_field_options(old, new):
         unsupported.discard("db_column")
 
     if old_type == new_type and old_type in FK_TYPES:
-        unsupported -= {"db_constraint", "on_delete"}
+        unsupported -= {"db_constraint", "on_delete", "named_fk"}
         target = (
             new.get("related_table"),
             old.get("referenced_column") or old.get("to_field"),
@@ -658,37 +663,40 @@ async def makemigrations(
     )
     # Checks should also work on read-only checkouts and must leave an absent
     # migration directory absent. Included histories are still required.
-    if not check_only:
-        location = _prepare_migrations_dir(location)
     tortoise_conf = _tortoise_conf_for_introspection(conf=tortoise_conf)
 
     # Init the Tortoise apps so extractor can see the models
     await _init_tortoise_apps(tortoise_conf)
 
     try:
-        # 2) Empty migration scaffold
-        if _handle_empty_migration(
-            empty=empty,
-            check_only=check_only,
-            migrations_dir=location,
-            name=name,
-        ):
-            return
+        # Serialize history discovery with publication so a waiting generator
+        # diffs the newly written file instead of repeating its operations.
+        with nullcontext() if check_only else migration_lock(location):
+            if not check_only:
+                location = _prepare_migrations_dir(location)
+            # 2) Empty migration scaffold
+            if _handle_empty_migration(
+                empty=empty,
+                check_only=check_only,
+                migrations_dir=location,
+                name=name,
+            ):
+                return
 
-        # 3) Compute operations by diffing old vs new state
-        old_state = load_migration_state(
-            migration_dir=location if location.exists() else None,
-            include_dirs=[(e["label"], e["path"]) for e in include_locations],
-        )
-        new_state = extract_project_state(apps=Tortoise.apps)
-        operations = _build_operations(old_state, new_state, apps=Tortoise.apps)
+            # 3) Compute operations by diffing old vs new state
+            old_state = load_migration_state(
+                migration_dir=location if location.exists() else None,
+                include_dirs=[(e["label"], e["path"]) for e in include_locations],
+            )
+            new_state = extract_project_state(apps=Tortoise.apps)
+            operations = _build_operations(old_state, new_state, apps=Tortoise.apps)
 
-        # 4) Write or noop
-        _write_or_check_operations(
-            operations,
-            check_only=check_only,
-            migrations_dir=location,
-            name=name,
-        )
+            # 4) Write or noop
+            _write_or_check_operations(
+                operations,
+                check_only=check_only,
+                migrations_dir=location,
+                name=name,
+            )
     finally:
         await Tortoise.close_connections()

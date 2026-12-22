@@ -1041,11 +1041,12 @@ wheels = [
 
 [[package]]
 name = "tortoise-march"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "asyncpg" },
     { name = "black" },
+    { name = "filelock" },
     { name = "tortoise-orm" },
 ]
 
@@ -1069,6 +1070,7 @@ dev = [
 requires-dist = [
     { name = "asyncpg", specifier = ">=0.31.0" },
     { name = "black", specifier = ">=26.1.0" },
+    { name = "filelock", specifier = ">=3.25.2,<4" },
     { name = "tortoise-orm", specifier = ">=1.1.8,<2.0.0" },
 ]
 

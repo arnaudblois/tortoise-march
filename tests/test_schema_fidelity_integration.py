@@ -5,6 +5,7 @@ import sys
 import textwrap
 from pathlib import Path
 
+import asyncpg
 import pytest
 from tortoise import Tortoise
 from tortoise.backends.base.executor import EXECUTOR_CACHE
@@ -18,6 +19,8 @@ from tortoisemarch.loader import load_migration_state
 from tortoisemarch.makemigrations import makemigrations
 from tortoisemarch.migrate import migrate
 from tortoisemarch.model_state import ProjectState
+from tortoisemarch.operations import physical_fk_constraint_name
+from tortoisemarch.schema_editor import PostgresSchemaEditor
 
 pytestmark = pytest.mark.postgres
 
@@ -222,7 +225,10 @@ async def test_foreign_key_physical_columns_and_constraint_changes(project):
     """
     module = await generate(source)
     sql = await migrate(config, migrations, sql=True)
-    assert '"parent_ref" BIGINT NOT NULL REFERENCES "parent" ("parent_key")' in sql
+    assert (
+        '"parent_ref" BIGINT NOT NULL CONSTRAINT "child_parent_ref_fkey" '
+        'REFERENCES "parent" ("parent_key")' in sql
+    )
     assert '"code_ref" VARCHAR(16)' in sql
     assert 'REFERENCES "parent" ("parent_code")' not in sql
     assert 'UNIQUE ("parent_ref", "code_ref")' in sql
@@ -297,8 +303,14 @@ async def test_implicit_many_to_many_round_trip(project):
     module = await generate(source)
     sql = await migrate(config, migrations, sql=True)
     assert 'CREATE TABLE "entry_categories"' in sql
-    assert '"entry_key" BIGINT NOT NULL REFERENCES "entry"' in sql
-    assert '"cat_key" UUID NOT NULL REFERENCES "category" ("category_key")' in sql
+    assert (
+        '"entry_key" BIGINT NOT NULL CONSTRAINT "entry_categories_entry_key_fkey" '
+        'REFERENCES "entry"' in sql
+    )
+    assert (
+        '"cat_key" UUID NOT NULL CONSTRAINT "entry_categories_cat_key_fkey" '
+        'REFERENCES "category" ("category_key")' in sql
+    )
     assert sql.count("CREATE UNIQUE INDEX") == 1
     assert (
         'CREATE TABLE "entry_entry" ("entry_rel_id" BIGINT NOT NULL, '
@@ -805,3 +817,284 @@ async def test_unique_column_rename_retains_dependent_foreign_key(project):
     assert (await module.Book.get().select_related("author")).author.code == "test"
     await Tortoise.close_connections()
     await migrate(config, migrations, target="0001")
+
+
+async def _foreign_keys(table):
+    """Match each single-column FK to its true physical column."""
+    return {
+        row["attname"]: (row["conname"], row["action"])
+        for row in await Tortoise.get_connection("default").execute_query_dict(
+            "SELECT a.attname, c.conname, c.confdeltype::text AS action "
+            "FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid "
+            "AND c.conkey=ARRAY[a.attnum] "
+            "WHERE c.conrelid=$1::regclass AND c.contype='f'",
+            [table],
+        )
+    }
+
+
+def _write_legacy_fks(migrations, keys):
+    """Create an old-format file that asks PostgreSQL to assign FK names."""
+    migrations.mkdir()
+    initial = migrations / "0001_initial.py"
+    initial.write_text(f"""
+from tortoisemarch.base import BaseMigration
+from tortoisemarch.operations import CreateModel
+pk = ("id", "IntField", {{"primary_key": True}})
+relation = {{
+    "to_field": "id", "related_table": "parent", "related_model": "models.Parent",
+    "on_delete": "CASCADE", "referenced_type": "IntField",
+}}
+class Migration(BaseMigration):
+    operations = [
+        CreateModel("Parent", "parent", [pk]),
+        CreateModel("Child", "child_with_two_relations", [
+            pk,
+            ("left_parent", "ForeignKeyFieldInstance",
+             dict(relation, db_column={keys["first"]!r})),
+            ("right_parent", "ForeignKeyFieldInstance",
+             dict(relation, db_column={keys["second"]!r})),
+        ]),
+    ]
+""")
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("disable", ["first", "second"])
+async def test_long_foreign_key_names(project, disable, legacy):
+    """Changing either similar FK must preserve the other constraint and rows."""
+    config, migrations, generate = project
+    prefix = "reference_to_an_extremely_long_shared_column_prefix_"
+    keys = {key: prefix + key for key in ("first", "second")}
+    other = "second" if disable == "first" else "first"
+    source = f"""
+        from tortoise import fields, models
+        class Parent(models.Model):
+            pass
+        class Child(models.Model):
+            left_parent = fields.ForeignKeyField(
+                "models.Parent", related_name="one", source_field="{keys['first']}",
+            )
+            right_parent = fields.ForeignKeyField(
+                "models.Parent", related_name="two", source_field="{keys['second']}",
+            )
+            class Meta:
+                table = "child_with_two_relations"
+    """
+    if legacy:
+        _write_legacy_fks(migrations, keys)
+    await generate(source)
+    preview = await migrate(config, migrations, sql=True)
+    assert ("CONSTRAINT " in preview) == (not legacy)
+    await migrate(config, migrations)
+    await Tortoise.init(config=config)
+    await Tortoise.get_connection("default").execute_script(
+        "INSERT INTO parent VALUES (9); "
+        "INSERT INTO child_with_two_relations VALUES (1, 9, 9);",
+    )
+    table = "child_with_two_relations"
+    original = await _foreign_keys(table)
+    assert set(original) == set(keys.values())
+    if not legacy:
+        assert original == {
+            col: (physical_fk_constraint_name(table, col), "c") for col in keys.values()
+        }
+    await Tortoise.close_connections()
+
+    disabled = source.replace(
+        f'source_field="{keys[disable]}"',
+        f'source_field="{keys[disable]}", db_constraint=False',
+    )
+    await generate(disabled)
+    forward = await migrate(config, migrations, sql=True)
+    if legacy:
+        assert "pg_catalog.pg_constraint" in forward
+    else:
+        assert f'DROP CONSTRAINT "{original[keys[disable]][0]}"' in forward
+    await migrate(config, migrations)
+    await assert_stable(config, migrations)
+    await Tortoise.init(config=config)
+    assert await _foreign_keys(table) == {keys[other]: original[keys[other]]}
+    await Tortoise.close_connections()
+    renamed = "renamed_child_with_two_relations"
+    new_key = prefix + "other"
+    changed = (
+        source.replace(table, renamed)
+        .replace(keys[disable], new_key)
+        .replace('related_name="one"', 'related_name="one", on_delete=fields.RESTRICT')
+        .replace('related_name="two"', 'related_name="two", on_delete=fields.RESTRICT')
+    )
+    await generate(changed)
+    await migrate(config, migrations)
+    await assert_stable(config, migrations)
+    await Tortoise.init(config=config)
+    assert await _foreign_keys(renamed) == {
+        col: (physical_fk_constraint_name(renamed, col), "r")
+        for col in (new_key, keys[other])
+    }
+    await Tortoise.close_connections()
+    await migrate(config, migrations, target="0002" if legacy else "0001")
+    await _assert_restored_keys(config, table, keys, original, legacy=legacy)
+
+
+async def _assert_restored_keys(config, table, keys, original, *, legacy):
+    """Check original enforcement, persisted rows and March-assigned names."""
+    await Tortoise.init(config=config)
+    restored = await _foreign_keys(table)
+    assert set(restored) == set(original)
+    assert all(action == "c" for _, action in restored.values())
+    if not legacy:
+        assert restored == original
+    rows = await Tortoise.get_connection("default").execute_query_dict(
+        "SELECT * FROM child_with_two_relations",
+    )
+    assert rows == [{"id": 1, keys["first"]: 9, keys["second"]: 9}]
+    await Tortoise.close_connections()
+
+
+async def test_legacy_fk_lookup_rejects_ambiguous_constraint():
+    """Never guess between two single-column FKs on the same legacy column."""
+    conn = await asyncpg.connect(DATABASE_URL)
+    try:
+        await conn.execute("""
+            CREATE TABLE parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE child(parent_id INTEGER REFERENCES parent(id),
+                               FOREIGN KEY (parent_id) REFERENCES parent(id));
+        """)
+        opts = {"type": "ForeignKeyFieldInstance", "related_table": "parent"}
+        editor = PostgresSchemaEditor()
+        with pytest.raises(asyncpg.TooManyRowsError):
+            async with conn.transaction():
+                await editor.alter_field(
+                    conn,
+                    "child",
+                    "parent",
+                    opts,
+                    {**opts, "db_constraint": False},
+                    explicit=True,
+                )
+        constraints = await conn.fetch(
+            "SELECT conname FROM pg_constraint WHERE conrelid='child'::regclass "
+            "AND contype='f'",
+        )
+        assert len(constraints) == 2  # noqa: PLR2004
+    finally:
+        await conn.close()
+
+
+@pytest.mark.parametrize(("flag", "suffix"), [("index", "idx"), ("unique", "uniq")])
+async def test_legacy_default_rename_then_remove(project, monkeypatch, flag, suffix):
+    """Legacy SQL defaults and dependent objects survive a generated rename."""
+    config, migrations, generate = project
+    migrations.mkdir()
+    initial = migrations / "0001_initial.py"
+    initial.write_text(f"""
+from tortoisemarch.base import BaseMigration
+from tortoisemarch.operations import CreateModel
+class Migration(BaseMigration):
+    operations = [CreateModel("Book", "book", [
+        ("id", "IntField", {{"primary_key": True}}),
+        ("title", "CharField",
+         {{"max_length": 64, "default": "draft", "{flag}": True}}),
+    ])]
+""")
+    original = initial.read_bytes()
+    option = "db_index" if flag == "index" else "unique"
+    source = f"""
+        from tortoise import fields, models
+        class Book(models.Model):
+            subtitle = fields.CharField(max_length=64, default="draft", {option}=True)
+    """
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    await generate(source)
+    await migrate(config, migrations, target="0001")
+    await Tortoise.init(config=config)
+    await Tortoise.get_connection("default").execute_script(
+        "INSERT INTO book (id) VALUES (10)",
+    )
+    await Tortoise.close_connections()
+    await migrate(config, migrations)
+    await assert_stable(config, migrations)
+    await generate(source.replace(f"{option}=True", f"{option}=False"))
+    await migrate(config, migrations)
+    await assert_stable(config, migrations)
+    for target, expected in (
+        (None, []),
+        ("0002", [f"book_subtitle_{suffix}"]),
+        ("0001", [f"book_title_{suffix}"]),
+    ):
+        if target:
+            await migrate(config, migrations, target=target)
+        await Tortoise.init(config=config)
+        conn = Tortoise.get_connection("default")
+        indexes = await conn.execute_query_dict(
+            "SELECT indexname FROM pg_indexes WHERE tablename='book' "
+            "AND indexname <> 'book_pkey'",
+        )
+        assert [row["indexname"] for row in indexes] == expected
+        rows = await conn.execute_query_dict("SELECT * FROM book")
+        assert list(rows[0].values()) == [10, "draft"]
+        defaults = await conn.execute_query_dict(
+            "SELECT column_default FROM information_schema.columns "
+            "WHERE table_name='book' AND column_name <> 'id'",
+        )
+        assert "draft" in defaults[0]["column_default"]
+        await Tortoise.close_connections()
+    assert initial.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("retired", "added"), ("retired", "alpha"), ("zulu", "added"), ("zulu", "alpha")],
+)
+async def test_transfer_named_index_across_models(project, before, after):
+    """A PostgreSQL index name belongs to one schema, not one table."""
+    config, migrations, generate = project
+
+    def models(owner):
+        index = 'class Meta: indexes = [Index(fields=["value"], name="lookup")]'
+        return f"""
+        from tortoise import fields, models
+        from tortoise.indexes import Index
+        class Alpha(models.Model):
+            value = fields.IntField()
+            {index if owner == "alpha" else ""}
+        class Zulu(models.Model):
+            value = fields.IntField()
+            {index if owner == "zulu" else ""}
+        """ + (
+            f"""
+        class Retired(models.Model):
+            value = fields.IntField()
+            remaining = fields.BooleanField()
+            other = fields.TextField()
+            {index}
+        """
+            if owner == "retired"
+            else (
+                f"""
+        class Added(models.Model):
+            value = fields.CharField(max_length=16)
+            {index}
+        """
+                if owner == "added"
+                else ""
+            )
+        )
+
+    await generate(models(before))
+    await migrate(config, migrations)
+    await generate(models(after))
+    await migrate(config, migrations)
+    await assert_stable(config, migrations)
+    for target, expected in [(None, after), ("0001", before)]:
+        if target and before == "retired":
+            break
+        if target:
+            await migrate(config, migrations, target=target)
+        await Tortoise.init(config=config)
+        rows = await Tortoise.get_connection("default").execute_query_dict(
+            "SELECT tablename FROM pg_indexes WHERE indexname='lookup'",
+        )
+        assert rows == [{"tablename": expected}]
+        await Tortoise.close_connections()

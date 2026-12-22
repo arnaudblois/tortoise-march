@@ -1,5 +1,6 @@
 """Test for the migration writer."""
 
+import multiprocessing
 from enum import StrEnum
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 from tortoisemarch.constraints import FieldRef, RawSQL
 from tortoisemarch.exceptions import InvalidMigrationError
 from tortoisemarch.extensions import PostgresExtension
+from tortoisemarch.loader import load_migration_state
 from tortoisemarch.model_state import ConstraintState, FieldState, ModelState
 from tortoisemarch.operations import (
     AddConstraint,
@@ -255,3 +257,55 @@ def test_writer_rejects_numbers_the_loader_cannot_read(tmp_path):
     with pytest.raises(InvalidMigrationError, match="9999"):
         write_migration([], tmp_path, empty=True)
     assert not list(tmp_path.glob("10000*.py"))
+
+
+def _write_concurrently(directory, name, barrier):
+    """Synchronize independent writers during operation serialization."""
+    operation = CreateModel(name, name, [("id", "IntField", {"primary_key": True})])
+    serialize = operation.to_code
+
+    def synchronized_code():
+        barrier.wait(timeout=15)
+        return serialize()
+
+    operation.to_code = synchronized_code
+    write_migration([operation], directory, name=name)
+
+
+def test_concurrent_generators_allocate_distinct_numbers(tmp_path):
+    """Two different slugs must never claim the same numeric prefix."""
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    workers = [
+        context.Process(target=_write_concurrently, args=(tmp_path, name, barrier))
+        for name in ("alpha", "beta")
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=25)
+        assert worker.exitcode == 0
+
+    files = sorted(tmp_path.glob("0*.py"))
+    assert [path.stem[:4] for path in files] == ["0001", "0002"]
+    assert {path.stem[5:] for path in files} == {"alpha", "beta"}
+    assert set(load_migration_state(tmp_path).model_states) == {"alpha", "beta"}
+
+
+def test_partial_write_does_not_publish_or_retain_lock(tmp_path, monkeypatch):
+    """A failed write leaves no candidate file and does not consume its number."""
+    write = Path.write_text
+
+    def interrupted(path, content, **kwargs):
+        write(path, content[:12], **kwargs)
+        msg = "interrupted"
+        raise OSError(msg)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", interrupted)
+        with pytest.raises(OSError, match="interrupted"):
+            write_migration([], tmp_path, name="broken", empty=True)
+    assert not list(tmp_path.rglob("0*.py"))
+    path = write_migration([], tmp_path, name="retry", empty=True)
+    assert Path(path).name == "0001_retry.py"
+    assert load_migration_state(tmp_path).model_states == {}

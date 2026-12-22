@@ -22,6 +22,7 @@ from tortoisemarch.model_state import ConstraintKind, ConstraintState, ManyToMan
 from tortoisemarch.operations import (
     constraint_db_name,
     default_index_name,
+    legacy_fk_constraint_name,
     physical_fk_constraint_name,
 )
 from tortoisemarch.schema_filtering import (
@@ -103,6 +104,8 @@ class SchemaEditor(ABC):
         old_options: dict[str, Any],
         new_options: dict[str, Any],
         new_name: str | None = None,
+        *,
+        explicit: bool = False,
     ) -> None:
         """Alter constraints/defaults on a column and optionally rename it."""
 
@@ -172,13 +175,15 @@ class SchemaEditor(ABC):
         """Return SQL to remove a column."""
 
     @abstractmethod
-    def sql_alter_field(
+    def sql_alter_field(  # noqa: PLR0913
         self,
         db_table: str,
         field_name: str,
         old_options: dict[str, Any],
         new_options: dict[str, Any],
         new_name: str | None = None,
+        *,
+        explicit: bool = False,
     ) -> list[str]:
         """Return SQL to alter a column and optionally rename it."""
 
@@ -406,16 +411,42 @@ class PostgresSchemaEditor(SchemaEditor):
         """Return the default PostgreSQL FK constraint name for one column."""
         return f"{db_table.lower()}_{column_name.lower()}_fkey"
 
+    def _drop_implicit_fk(self, db_table: str, column_name: str) -> str:
+        """Resolve a legacy FK at execution time, even in an offline preview.
+
+        PostgreSQL may have added a numeric suffix or retained a pre-rename
+        name. Lock before resolving, and refuse missing or ambiguous matches.
+        """
+        table = self._q_ident(db_table.lower())
+        relation = self._sql_string_literal(table)
+        column = self._sql_string_literal(column_name)
+        body = (
+            "DECLARE fk_name name; BEGIN "  # noqa: S608 - values are quoted below
+            f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
+            "SELECT c.conname INTO STRICT fk_name FROM pg_catalog.pg_constraint c "
+            "JOIN pg_catalog.pg_attribute a ON c.conrelid = a.attrelid "
+            "AND c.conkey = ARRAY[a.attnum] "
+            f"WHERE c.contype = 'f' AND c.conrelid = {relation}::regclass "
+            f"AND a.attname = {column} AND NOT a.attisdropped; "
+            "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', "
+            f"{relation}::regclass, fk_name); END"
+        )
+        return f"DO {self._sql_string_literal(body)};"
+
     def _render_drop_fk_constraint_sql(
         self,
         db_table: str,
         column_name: str,
         *,
         modern: bool = False,
+        named: bool | None = None,
     ) -> str:
         """Return SQL to drop the FK constraint backing one column."""
+        if named is False:
+            return self._drop_implicit_fk(db_table, column_name)
         if modern:
-            name = physical_fk_constraint_name(db_table, column_name)
+            derive = physical_fk_constraint_name if named else legacy_fk_constraint_name
+            name = derive(db_table, column_name)
             return (
                 f"ALTER TABLE {self._q_ident(db_table.lower())} "
                 f"DROP CONSTRAINT {self._q_ident(name)};"
@@ -434,6 +465,7 @@ class PostgresSchemaEditor(SchemaEditor):
         to_field: str | None,
         on_delete: str | None,
         modern: bool = False,
+        named: bool | None = None,
     ) -> str:
         """Return SQL to create the FK constraint backing one column."""
         if not related_table:
@@ -444,14 +476,19 @@ class PostgresSchemaEditor(SchemaEditor):
             raise InvalidMigrationError(msg)
 
         normalized_on_delete = normalize_on_delete(on_delete)
-        constraint_name = (
-            physical_fk_constraint_name(db_table, column_name)
-            if modern
-            else self._fk_constraint_name(db_table, column_name)
-        )
+        # On rollback to an implicit FK, let PostgreSQL allocate the name
+        # again, accounting for sibling constraints still present.
+        constraint = ""
+        if named is not False:
+            derive = self._fk_constraint_name
+            if modern:
+                derive = (
+                    physical_fk_constraint_name if named else legacy_fk_constraint_name
+                )
+            constraint = f"CONSTRAINT {self._q_ident(derive(db_table, column_name))} "
         sql = (
             f"ALTER TABLE {self._q_ident(db_table.lower())} "
-            f"ADD CONSTRAINT {self._q_ident(constraint_name)} "
+            f"ADD {constraint}"
             f"FOREIGN KEY ({self._q_ident(column_name)}) "
             f"REFERENCES {self._q_ident(related_table)} "
             f"({self._q_ident(to_field or 'id')})"
@@ -589,6 +626,9 @@ class PostgresSchemaEditor(SchemaEditor):
                 msg = f"FK field {name!r} missing related_table"
                 raise InvalidMigrationError(msg)
 
+            if options.get("named_fk"):
+                fk_name = physical_fk_constraint_name(db_table, colname)
+                parts.append(f"CONSTRAINT {self._q_ident(fk_name)}")
             parts.append(
                 f"REFERENCES {self._q_ident(related_table)} "
                 f"({self._q_ident(to_field)})",
@@ -793,17 +833,19 @@ class PostgresSchemaEditor(SchemaEditor):
 
         return statements
 
-    def sql_alter_field(  # noqa: C901, PLR0912
+    def sql_alter_field(  # noqa: C901, PLR0912, PLR0913
         self,
         db_table: str,
         field_name: str,
         old_options: dict[str, Any],
         new_options: dict[str, Any],
         new_name: str | None = None,
+        *,
+        explicit: bool = False,
     ) -> list[str]:
         """Alter the original column before renaming it and rebuilding dependencies."""
         # Old sparse option dictionaries retain their original DDL interpretation.
-        modern = uses_explicit_field_options(old_options, new_options)
+        modern = explicit or uses_explicit_field_options(old_options, new_options)
         statements: list[str] = []
         old_type = self._field_type_from_options(old_options)
         new_type = self._field_type_from_options(new_options)
@@ -836,7 +878,12 @@ class PostgresSchemaEditor(SchemaEditor):
             fk_changed = old_is_fk and new_is_fk and action_changed
         if modern and old_is_fk and fk_changed:
             statements.append(
-                self._render_drop_fk_constraint_sql(db_table, old_col, modern=True),
+                self._render_drop_fk_constraint_sql(
+                    db_table,
+                    old_col,
+                    modern=True,
+                    named=old_options.get("named_fk", False) if explicit else None,
+                ),
             )
 
         statements.extend(
@@ -917,6 +964,7 @@ class PostgresSchemaEditor(SchemaEditor):
                     or new_options.get("to_field"),
                     on_delete=new_options.get("on_delete"),
                     modern=modern,
+                    named=new_options.get("named_fk", False) if explicit else None,
                 ),
             )
 
@@ -1008,7 +1056,12 @@ class PostgresSchemaEditor(SchemaEditor):
             )
         if old.db_constraint and fk_changed:
             statements.extend(
-                self._render_drop_fk_constraint_sql(old.through, key, modern=True)
+                self._render_drop_fk_constraint_sql(
+                    old.through,
+                    key,
+                    modern=True,
+                    named=old.named_fk,
+                )
                 for key in old_keys
             )
         if old.through != new.through:
@@ -1025,6 +1078,7 @@ class PostgresSchemaEditor(SchemaEditor):
                     to_field=options.get("referenced_column") or options["to_field"],
                     on_delete=options["on_delete"],
                     modern=True,
+                    named=new.named_fk,
                 )
                 for key, _, options in new.columns()
             )
@@ -1180,6 +1234,8 @@ class PostgresSchemaEditor(SchemaEditor):
         old_options: dict[str, Any],
         new_options: dict[str, Any],
         new_name: str | None = None,
+        *,
+        explicit: bool = False,
     ) -> None:
         """Execute the PG SQL statement for field alteration."""
         for stmt in self.sql_alter_field(
@@ -1188,6 +1244,7 @@ class PostgresSchemaEditor(SchemaEditor):
             old_options,
             new_options,
             new_name,
+            explicit=explicit,
         ):
             await self._execute(conn, stmt)
 

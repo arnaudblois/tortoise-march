@@ -210,7 +210,8 @@ async def test_migrate_roundtrip_with_exact_sql(tmp_path: Path):  # noqa: PLR091
     # Note: null=True -> no NOT NULL in SQL
     assert sql == (
         'ALTER TABLE "book" ADD COLUMN '
-        '"author_id" UUID REFERENCES "author" ("id") ON DELETE CASCADE;'
+        '"author_id" UUID CONSTRAINT "book_author_id_fkey" '
+        'REFERENCES "author" ("id") ON DELETE CASCADE;'
     )
 
     # Apply and verify FK works + existing data survives

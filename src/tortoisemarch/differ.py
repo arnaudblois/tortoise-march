@@ -14,6 +14,7 @@ the metadata needed to update derived indexes and constraints.
 """
 
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from enum import Enum
@@ -50,6 +51,7 @@ from tortoisemarch.operations import (
     RenameField,
     RenameModel,
     constraint_db_name,
+    creation_options,
     default_index_name,
     physical_fk_constraint_name,
 )
@@ -125,6 +127,15 @@ def _options_for_change(old_fs: FieldState, new_fs: FieldState) -> tuple[dict, d
     """Normalize legacy defaults consistently for alterations and renames."""
     old_opts = _options_for_alter(old_fs)
     new_opts = _options_for_alter(new_fs)
+
+    if old_fs.field_type in FK_TYPES and new_fs.field_type in FK_TYPES:
+        # Naming is a fact of the applied history, not a model option. Only a
+        # rebuilt FK starts using the new naming convention.
+        rebuild = any(
+            old_opts[key] != new_opts[key]
+            for key in ("db_constraint", "db_column", "on_delete")
+        )
+        new_opts["named_fk"] = new_fs.db_constraint if rebuild else old_fs.named_fk
 
     # Histories predating db_default retain their existing SQL defaults
     # when the model still declares the same Python default. Explicit DB
@@ -422,7 +433,11 @@ def _rename_pairs_for_field_constraints(
     renames: set[tuple[str, str]] = set()
 
     for field_state in _schema_fields(old_model).values():
-        if field_state.field_type in FK_TYPES and field_state.db_constraint:
+        if (
+            field_state.field_type in FK_TYPES
+            and field_state.db_constraint
+            and field_state.named_fk
+        ):
             column = _physical_index_columns(old_model, (field_state.name,))[0]
             old_fk_name = physical_fk_constraint_name(old_model.db_table, column)
             new_fk_name = physical_fk_constraint_name(new_db_table, column)
@@ -770,7 +785,7 @@ def _rename_or_alter_field_op(  # noqa: PLR0913
     # A bare RENAME COLUMN leaves derived object names unchanged. AlterField
     # carries enough context to keep them in sync, or to skip SQL altogether
     # when only the Python attribute changed.
-    needs_context = old_fs.db_default is not None and (
+    needs_context = (
         old_fs.index
         or old_fs.unique
         or old_fs.field_type in FK_TYPES
@@ -797,6 +812,7 @@ def _rename_or_alter_field_op(  # noqa: PLR0913
         old_options=old_opts,
         new_options=new_opts,
         new_name=new_name,
+        explicit=True,
     )
 
 
@@ -860,7 +876,7 @@ def _diff_model_fields(
                 db_table=new_model.db_table,
                 field_name=fs.name,
                 field_type=fs.field_type,
-                options=fs.options,
+                options=creation_options(fs),
             ),
         )
 
@@ -879,6 +895,7 @@ def _diff_model_fields(
                     field_name=fname,
                     old_options=old_opts,
                     new_options=new_opts,
+                    explicit=True,
                 ),
             )
 
@@ -1077,10 +1094,22 @@ def _diff_many_to_many(
             raise InvalidMigrationError(msg)
         before.append(RemoveManyToMany(old[old_key].to_dict()))
     for old_key, new_key in pairs:
-        if old[old_key] != new[new_key]:
-            after.append(
-                AlterManyToMany(old[old_key].to_dict(), new[new_key].to_dict()),
+        previous, current = old[old_key].to_dict(), new[new_key].to_dict()
+        rebuild = any(
+            previous[key] != current[key]
+            for key in (
+                "through",
+                "backward_key",
+                "forward_key",
+                "db_constraint",
+                "on_delete",
             )
+        )
+        current["named_fk"] = (
+            current["db_constraint"] if rebuild else previous["named_fk"]
+        )
+        if previous != current:
+            after.append(AlterManyToMany(previous, current))
     for key in sorted(added):
         if new[key].managed and any(
             model.db_table == new[key].through
@@ -1091,47 +1120,88 @@ def _diff_many_to_many(
                 "to an implicit relation."
             )
             raise InvalidMigrationError(msg)
-        after.append(CreateManyToMany(new[key].to_dict()))
+        relationship = new[key].to_dict()
+        relationship["named_fk"] = new[key].managed and new[key].db_constraint
+        after.append(CreateManyToMany(relationship))
     return before, after
 
 
-def _diff_existing_model(
-    ops: list[Operation],
-    *,
-    old_model: ModelState,
-    new_model: ModelState,
-    model_name: str,
-    rename_map: dict[str, str] | None,
-) -> None:
-    """Diff one existing model, ordering dependent schema objects around renames."""
-    field_ops: list[Operation] = []
-    schema_ops: list[Operation] = []
-    _diff_model_fields(
-        field_ops,
-        old_model=old_model,
-        new_model=new_model,
-        model_name=model_name,
-        rename_map=rename_map,
-    )
-    _diff_model_indexes(schema_ops, old_model=old_model, new_model=new_model)
-    _diff_model_constraints(
-        schema_ops,
-        old_model=old_model,
-        new_model=new_model,
-        model_name=model_name,
-    )
-    # Free names before replacing an object, even when its columns stay put.
-    # Reverse execution then restores removed objects after their columns.
-    drop_types = (RemoveIndex, RemoveConstraint)
-    ops.extend(op for op in schema_ops if isinstance(op, drop_types))
-    ops.extend(field_ops)
-    ops.extend(op for op in schema_ops if not isinstance(op, drop_types))
+def _model_relation_names(model: ModelState) -> Iterator[str]:
+    """Yield the table, standalone indexes and constraint-backed indexes."""
+    table = model.db_table.lower()
+    yield table
+    for index in _model_indexes(model):
+        yield index.name or default_index_name(
+            table,
+            index.columns,
+            unique=index.unique,
+        )
+    for fs in _schema_fields(model).values():
+        if not fs.primary_key and (fs.index or fs.unique):
+            columns = _physical_index_columns(model, (fs.name,))
+            yield default_index_name(table, columns, unique=fs.unique)
+    for constraint in model.constraints:
+        # CHECK constraints have table-local names and no backing index.
+        if constraint.kind != ConstraintKind.CHECK:
+            yield constraint_db_name(table, constraint)
+
+
+def _relation_names(state: ProjectState) -> set[str]:
+    """Validate PostgreSQL's shared namespace for tables and backing indexes."""
+    owners: dict[str, str] = {}
+
+    def reserve(name: str, owner: str) -> None:
+        # Quoted identifiers are case-sensitive and limited to 63 bytes.
+        physical = name.encode("utf-8")[:63].decode("utf-8", errors="ignore")
+        if physical in owners:
+            msg = (
+                f"Conflicting PostgreSQL relation name {physical!r} "
+                f"on {owners[physical]} and {owner}. Use distinct names."
+            )
+            raise InvalidMigrationError(msg)
+        owners[physical] = owner
+
+    for model in state.model_states.values():
+        for name in _model_relation_names(model):
+            reserve(name, model.name)
+    for rel in state.many_to_many.values():
+        if rel.managed:
+            reserve(rel.through, rel.key)
+            if rel.unique:
+                keys = (rel.backward_key, rel.forward_key)
+                reserve(default_index_name(rel.through, keys, unique=True), rel.key)
+    return set(owners)
+
+
+def _order_constraint_renames(
+    renames: list[RenameConstraint],
+) -> list[RenameConstraint]:
+    """Free the destination of each rename first. Swaps need a temporary name."""
+
+    def key(op: RenameConstraint, name: str) -> tuple[str, str]:
+        scope = op.db_table if op.old_constraint.kind == ConstraintKind.CHECK else ""
+        return scope, name
+
+    pending = list(renames)
+    ordered = []
+    while pending:
+        sources = {key(op, op.old_name) for op in pending}
+        for op in pending:
+            if op.old_name == op.new_name or key(op, op.new_name) not in sources:
+                pending.remove(op)
+                ordered.append(op)
+                break
+        else:
+            msg = "Overlapping constraint renames. Use separate migrations."
+            raise InvalidMigrationError(msg)
+    return ordered
 
 
 def _model_rename(
     old: ModelState,
     new: ModelState,
     state: ProjectState,
+    occupied: set[str],
 ) -> RenameModel:
     """Plan a class rename, a Meta.table rename, or both."""
     if old.db_table != new.db_table and any(
@@ -1143,7 +1213,7 @@ def _model_rename(
             "relations requires a custom migration. References must be preserved."
         )
         raise InvalidMigrationError(msg)
-    return RenameModel(
+    rename = RenameModel(
         old_name=old.name,
         new_name=new.name,
         old_db_table=old.db_table,
@@ -1154,6 +1224,19 @@ def _model_rename(
             new_db_table=new.db_table,
         ),
     )
+    if old.db_table != new.db_table:
+        destinations = {new.db_table, *(dst for _, dst in rename.index_renames)}
+        # A UNIQUE constraint rename also renames its backing index.
+        destinations.update(
+            dst for _, dst in rename.constraint_renames if dst.endswith("_uniq")
+        )
+        if conflict := occupied & destinations:
+            msg = (
+                f"Overlapping table or index rename to {sorted(conflict)!r}. "
+                "Release the name in a separate migration."
+            )
+            raise InvalidMigrationError(msg)
+    return rename
 
 
 def diff_states(
@@ -1190,18 +1273,45 @@ def diff_states(
         del removed[old_name]
         del added[new_name]
 
-    # Rename tables before creating new models that may reference them.
+    # A name may move between otherwise unrelated models. Plan releases
+    # across the entire schema before assigning any replacement names.
+    _relation_names(to_state)
+    occupied = _relation_names(from_state)
+    fields: list[Operation] = []
+    objects: list[Operation] = []
     for old_name, new_name in existing:
         old, new = from_models[old_name], to_models[new_name]
         if old_name != new_name or old.db_table != new.db_table:
-            ops.append(_model_rename(old, new, from_state))
+            ops.append(_model_rename(old, new, from_state, occupied))
+        _diff_model_fields(
+            fields,
+            old_model=old,
+            new_model=new,
+            model_name=new_name,
+            rename_map=rename_map.get(new_name) or rename_map.get(old_name),
+        )
+        _diff_model_indexes(objects, old_model=old, new_model=new)
+        _diff_model_constraints(
+            objects,
+            old_model=old,
+            new_model=new,
+            model_name=new_name,
+        )
 
-    # ---- Models added (after removing rename-pairs)
-    ordered_added_names = _toposort_models_by_fk(added)
-    for name in ordered_added_names:
+    # Remove dependent objects before their columns. Surviving tables can
+    # still point at a removed table, so detach those FKs before DROP TABLE.
+    ops.extend(op for op in objects if isinstance(op, (RemoveIndex, RemoveConstraint)))
+    ops.extend(op for op in fields if isinstance(op, RemoveField))
+    ops.extend(
+        RemoveModel(name=name, db_table=removed[name].db_table)
+        for name in reversed(_toposort_models_by_fk(removed))
+    )
+
+    additions: list[Operation] = []
+    for name in _toposort_models_by_fk(added):
         new_model = added[name]
         ops.append(CreateModel.from_model_state(new_model))
-        ops.extend(
+        additions.extend(
             CreateIndex(
                 model_name=new_model.name,
                 db_table=new_model.db_table,
@@ -1221,7 +1331,7 @@ def diff_states(
             )
         )
         _diff_model_constraints(
-            ops,
+            additions,
             old_model=ModelState(
                 name=new_model.name,
                 db_table=new_model.db_table,
@@ -1231,22 +1341,16 @@ def diff_states(
             model_name=new_model.name,
         )
 
-    for old_name, new_name in existing:
-        _diff_existing_model(
-            ops,
-            old_model=from_models[old_name],
-            new_model=to_models[new_name],
-            model_name=new_name,
-            rename_map=rename_map.get(new_name) or rename_map.get(old_name),
-        )
-
-    # Surviving tables can still have foreign keys into removed tables. Their
-    # RemoveField operations must run before the corresponding DROP TABLE.
+    # New FK targets now exist. Install the remaining objects after their
+    # columns. Reversing this sequence releases the new names first.
+    ops.extend(op for op in fields if not isinstance(op, RemoveField))
     ops.extend(
-        RemoveModel(name=name, db_table=removed[name].db_table)
-        for name in reversed(_toposort_models_by_fk(removed))
+        _order_constraint_renames(
+            [op for op in objects if isinstance(op, RenameConstraint)],
+        ),
     )
-
+    ops.extend(additions)
+    ops.extend(op for op in objects if isinstance(op, (CreateIndex, AddConstraint)))
     ops.extend(association_changes)
     ops.extend(
         RemoveExtension(extension=old_extensions[name])

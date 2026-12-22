@@ -30,7 +30,10 @@ or relationship names.
 ### Why some unchanged keys survive compaction
 
 An `AlterField` stores a patch to the preceding field. Missing options inherit
-earlier values. Some keys need to survive even when they are unchanged.
+earlier values. Newly generated alterations carry `explicit=True` so they
+can keep a legacy database default and still describe both physical columns.
+Unmarked migrations retain their original option handling. Some keys
+need to survive even when they are unchanged.
 
 - The old physical column identifies the target before a rename. Rollback
   needs the new name to find the same column.
@@ -57,10 +60,28 @@ A self-reference is legal inside its own table definition. A cycle spanning
 multiple tables needs separate creation and constraint steps. Remove foreign
 keys on surviving tables before dropping their targets.
 
-PostgreSQL keeps existing object names when a column or table is renamed.
-March updates names derived from the old identifier so a later drop can
-find the same object. When replacing an index or constraint, release its
-name before reusing it. The reverse order must also work.
+PostgreSQL shares one namespace across tables, indexes and the backing
+indexes of unique and exclusion constraints. March plans removals across
+all models before creating replacements. It removes dependent indexes
+before their columns, then drops obsolete tables after detaching incoming
+foreign keys. Rollback releases replacement names before restoring old objects.
+A cycle of constraint renames needs a temporary name in a separate migration.
+
+PostgreSQL keeps object names on a column or table rename. March renames
+the objects it named itself. For older foreign keys it keeps the original
+name and resolves the constraint by column when a later change needs to
+drop it. See [upgrading](upgrading.md#foreign-keys-with-custom-columns).
+
+### Concurrent generation
+
+Writers use a reentrant file lock in the migration directory. The CLI
+holds it from reading history through publishing the new file, so a
+waiting process sees the latest state. The writer also locks number
+allocation and publication when called directly. It writes the formatted
+file in a temporary subdirectory and creates the final path with an atomic
+hard link. The filesystem must support file locking and hard links.
+`--check-only` remains read-only and reserves no number. This lock does
+not coordinate database migrations. Run one `migrate` process per database.
 
 ### Why a constraint name can differ from its columns
 
@@ -105,6 +126,10 @@ Use `uv sync --locked` to match the CI environment. If you change
 dependencies, run `uv lock` and commit `uv.lock` with `pyproject.toml`.
 The lockfile pins the development environment. The wheel uses the dependency
 ranges in `pyproject.toml` so applications can resolve compatible versions.
+CI tests the locked dependencies on Python 3.13 with PostgreSQL 16 and 19.
+It also runs the suite on Python 3.12 with Tortoise ORM 1.1.8 on PostgreSQL 16.
+To reproduce the minimum-version run with a disposable database, run
+`uv run --python 3.12 --locked --with tortoise-orm==1.1.8 python -m pytest`.
 
 Follow [development setup](index.md#development) to start the disposable
 PostgreSQL server. The tests share a database and reset the public schema,

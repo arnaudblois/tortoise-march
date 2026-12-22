@@ -181,6 +181,7 @@ def _preserve_alter_context(
                 "to_field",
                 "referenced_column",
                 "db_constraint",
+                "named_fk",
                 "on_delete",
                 "referenced_type",
             },
@@ -206,7 +207,19 @@ def _preserve_alter_context(
 
 
 def physical_fk_constraint_name(db_table: str, column_name: str) -> str:
-    """Derive PostgreSQL's implicit foreign-key name for a physical column."""
+    """Give long identifiers a stable suffix derived from the uncut names."""
+    name = f"{db_table.lower()}_{column_name}_fkey"
+    encoded = name.encode("utf-8")
+    if len(encoded) <= 63:  # noqa: PLR2004 - PostgreSQL identifier byte limit
+        return name
+    digest = hashlib.sha256(encoded).hexdigest()[:16]
+    suffix = f"_{digest}_fkey"
+    prefix = encoded[: 63 - len(suffix)].decode("utf-8", errors="ignore")
+    return prefix + suffix
+
+
+def legacy_fk_constraint_name(db_table: str, column_name: str) -> str:
+    """Reproduce the previous name calculation for unversioned SQL replay."""
     table = db_table.lower().encode("utf-8")
     column = column_name.encode("utf-8")
     table_length, column_length = len(table), len(column)
@@ -374,6 +387,14 @@ class RemoveExtension(Operation):
 # ---------------------------------------------------------------------------
 
 
+def creation_options(fs: FieldState) -> dict[str, Any]:
+    """Record the naming convention in new migrations, never infer it on load."""
+    options = fs.options
+    if fs.field_type in FK_TYPES and fs.db_constraint:
+        options["named_fk"] = True
+    return options
+
+
 @dataclass
 class CreateModel(Operation):
     """Create a new table with the specified fields."""
@@ -412,7 +433,7 @@ class CreateModel(Operation):
         field_list.sort(key=column_sort_key)
 
         fields: list[tuple[str, str, dict[str, Any]]] = [
-            (fs.name, fs.field_type, compact_opts_for_code(dict(fs.options)))
+            (fs.name, fs.field_type, compact_opts_for_code(creation_options(fs)))
             for fs in field_list
         ]
         return cls(name=model_state.name, db_table=model_state.db_table, fields=fields)
@@ -772,6 +793,7 @@ class AlterField(Operation):
     old_options: dict[str, Any]
     new_options: dict[str, Any]
     new_name: str | None = None  # if set, treat as rename + alter
+    explicit: bool = False  # physical context independent of SQL default policy
 
     async def apply(self, conn, schema_editor) -> None:
         """Apply the alterations (and optional rename) to the column."""
@@ -782,6 +804,7 @@ class AlterField(Operation):
             self.old_options,
             self.new_options,
             new_name=self.new_name,
+            explicit=self.explicit,
         )
 
     async def unapply(self, conn, schema_editor) -> None:
@@ -794,6 +817,7 @@ class AlterField(Operation):
             self.new_options,
             self.old_options,
             new_name=self.field_name if self.new_name else None,
+            explicit=self.explicit,
         )
 
     async def to_sql(self, conn, schema_editor) -> list[str]:
@@ -805,6 +829,7 @@ class AlterField(Operation):
             self.old_options,
             self.new_options,
             new_name=self.new_name,
+            explicit=self.explicit,
         )
 
     async def to_sql_unapply(self, conn, schema_editor) -> list[str]:
@@ -817,6 +842,7 @@ class AlterField(Operation):
             self.new_options,
             self.old_options,
             new_name=self.field_name if self.new_name else None,
+            explicit=self.explicit,
         )
 
     def mutate_state(self, state: ProjectState) -> None:
@@ -886,7 +912,7 @@ class AlterField(Operation):
 
         # New-format alters carry unchanged physical context required for SQL
         # and reverse execution. Legacy operations keep their compact format.
-        modern = uses_explicit_field_options(old_opts, new_opts)
+        modern = self.explicit or uses_explicit_field_options(old_opts, new_opts)
         if modern:
             old_changed, new_changed = _preserve_alter_context(
                 old_opts,
@@ -916,6 +942,8 @@ class AlterField(Operation):
         )
         if self.new_name:
             base += f", new_name={self.new_name!r}"
+        if self.explicit:
+            base += ", explicit=True"
         base += ")"
         return base
 
@@ -1490,6 +1518,9 @@ class CreateManyToMany(Operation):
     def mutate_state(self, state: ProjectState) -> None:
         """Update the tracked relationship state."""
         relation = ManyToManyState.from_dict(self.relationship)
+        # An adopted table may have PostgreSQL-assigned or custom names.
+        if self.adopt_existing:
+            relation = replace(relation, named_fk=False)
         state.many_to_many[relation.key] = relation
 
     def to_code(self) -> str:
