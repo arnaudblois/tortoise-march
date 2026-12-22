@@ -1,6 +1,6 @@
 [project]
 name = "tortoise-march"
-version = "0.2.0"
+version = "0.2.0b1"
 description = "A Django-style migration system for Tortoise ORM"
 authors = [{ name = "Arnaud Blois", email = "opensource@arnaudblois.com" }]
 license = "MIT"
