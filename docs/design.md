@@ -101,6 +101,11 @@ Keep work inside operations because discovery and previews import modules.
 
 ## Testing a change
 
+Use `uv sync --locked` to match the CI environment. If you change
+dependencies, run `uv lock` and commit `uv.lock` with `pyproject.toml`.
+The lockfile pins the development environment. The wheel uses the dependency
+ranges in `pyproject.toml` so applications can resolve compatible versions.
+
 Follow [development setup](index.md#development) to start the disposable
 PostgreSQL server. The tests share a database and reset the public schema,
 so run them serially. During development, narrow the run by behaviour.
@@ -163,11 +168,18 @@ shared across all examples of one test.
 
 ## Releases
 
-Update the version in `pyproject.toml` and the changelog, merge to `main`,
-then tag the matching commit and publish a GitHub Release. The workflow
-accepts the exact version or a tag prefixed with `v`. Publishing a release
-triggers the PyPI job, which verifies the tag and uses trusted publishing.
+Use `uv version --bump patch` for a patch release or `uv version X.Y.Z` to
+set a specific version. Commit `pyproject.toml`, `uv.lock` and the changelog
+together. After merging to `main`, tag that commit with the version, optionally
+prefixed with `v`, and publish a GitHub Release. CI rejects a mismatched tag.
 
-Pushes to `main` deploy the documentation and publish a uniquely versioned
-development package to TestPyPI using `TEST_PYPI_API_TOKEN`. The two
-registries use separate authentication mechanisms.
+Every branch builds a source distribution and wheel with `uv build --no-sources`.
+CI runs the wheel's `tortoisemarch --version` in an isolated environment to
+catch missing package files or a broken console entry point. The upload jobs
+use those same artifacts so builds never need publishing credentials.
+
+- Pushes to `main` deploy the docs and publish a development build to TestPyPI
+  using `TEST_PYPI_API_TOKEN`. The run ID and attempt number distinguish
+  retries. Only the build checkout gets the development suffix.
+- Published releases sign the distributions and use `uv publish` with PyPI
+  trusted publishing. Only this upload job can request a GitHub identity token.

@@ -7,10 +7,11 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    permissions:
-      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -37,62 +38,52 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
-
-      - name: Setup Python + Poetry + deps
-        uses: ./.github/actions/setup-poetry-env
+      - &setup-uv
+        name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.10"
           python-version: "3.13"
-          with-groups: "dev"
+          # Upload jobs have no checkout and should never restore a project cache.
+          enable-cache: ${{ hashFiles('uv.lock') != '' }}
+
+      - name: Install locked dependencies
+        run: uv sync --locked
 
       - name: Lint source and tests
-        run: poetry run ruff check src tests
+        run: uv run --locked ruff check src tests
 
       - name: Check formatting
-        run: poetry run black --check src tests
+        run: uv run --locked black --check src tests
 
       - name: Run tests
-        run: poetry run pytest -q
+        run: uv run --locked pytest -q
 
   docs_build:
-    permissions:
-      contents: read
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v5
-
-      - name: Setup Python + Poetry + deps (incl. mkdocs)
-        uses: ./.github/actions/setup-poetry-env
-        with:
-          python-version: "3.13"
-          with-groups: "dev"
-
-      - name: Build docs (mkdocs)
-        run: poetry run mkdocs build --strict
+      - *setup-uv
+      - name: Build documentation
+        run: uv run --locked mkdocs build --strict
 
       - name: Upload site artifact (PRs only)
         if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mkdocs-site
           path: site
+          if-no-files-found: error
 
   docs_deploy:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: docs_build
     permissions:
-      contents: write # needed for mkdocs gh-deploy
+      contents: write
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v5
-
-      - name: Setup Python + Poetry + deps (incl. mkdocs)
-        uses: ./.github/actions/setup-poetry-env
-        with:
-          python-version: "3.13"
-          with-groups: "dev"
-
+      - *setup-uv
       - name: Deploy docs to gh-pages
         env:
           GIT_AUTHOR_NAME: github-actions
@@ -100,85 +91,86 @@ jobs:
           GIT_COMMITTER_NAME: github-actions
           GIT_COMMITTER_EMAIL: github-actions@github.com
         run: |
-          poetry run mkdocs gh-deploy \
+          uv run --locked mkdocs gh-deploy \
             --force \
             --strict \
             --remote-name origin \
             --message "docs: deploy ${GITHUB_SHA}"
 
-  publish_testpypi:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [test, docs_deploy]
-    # We keep TestPyPI on token auth so the dev upload path stays independent.
-    permissions:
-      contents: read
+  # Build and exercise the wheel on every branch, without publishing credentials.
+  package:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v5
+      - *setup-uv
+      - run: uv lock --check
 
-      - name: Setup Python + Poetry + deps
-        uses: ./.github/actions/setup-poetry-env
-        with:
-          python-version: "3.13"
-          with-groups: "dev"
-
-      - name: Set unique dev version for TestPyPI
-        run: |
-          BASE_VERSION=$(poetry version -s | sed 's/\.dev.*//')
-          # We publish a unique dev build per run so every main push can be
-          # uploaded to TestPyPI without colliding on version numbers.
-          poetry version "${BASE_VERSION}.dev${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
-
-      - name: Build wheel/sdist
-        run: poetry build
-
-      - name: Publish to TestPyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          repository-url: https://test.pypi.org/legacy/
-          user: __token__
-          password: ${{ secrets.TEST_PYPI_API_TOKEN }}
-          packages-dir: dist
-          skip-existing: true
-          attestations: false
-
-  publish_pypi:
-    if: github.event_name == 'release' && github.event.action == 'published'
-    needs: [test, docs_build]
-    # Trusted publishing needs OIDC, so we scope it to the upload job.
-    permissions:
-      contents: read
-      id-token: write
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.release.tag_name }}
-
-      - name: Setup Python + Poetry + deps
-        uses: ./.github/actions/setup-poetry-env
-        with:
-          python-version: "3.13"
-          with-groups: "dev"
-
-      - name: Verify release tag matches package version
+      - name: Verify the release tag
+        if: github.event_name == 'release'
         env:
           TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
-          PKG_VERSION=$(poetry version -s)
-          if [ "$TAG_NAME" = "$PKG_VERSION" ] || [ "$TAG_NAME" = "v$PKG_VERSION" ]; then
-            echo "Release tag ($TAG_NAME) matches package version ($PKG_VERSION)."
-          else
-            echo "Release tag ($TAG_NAME) does not match package version ($PKG_VERSION)." >&2
+          version=$(uv version --short)
+          if [[ "${TAG_NAME#v}" != "$version" ]]; then
+            echo "Release tag $TAG_NAME does not match package version $version" >&2
             exit 1
           fi
 
-      - name: Build wheel/sdist
-        run: poetry build
+      - name: Set a unique TestPyPI version
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          version=$(uv version --short)
+          # Only this disposable checkout needs the dev suffix. Keep uv.lock intact.
+          uv version --frozen "${version%.dev*}.dev${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
 
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Build the source distribution and wheel
+        run: uv build --no-sources
+
+      - name: Check the installed wheel's CLI and version
+        run: |
+          expected=$(uv version --short)
+          actual=$(uv run --isolated --no-project --with dist/*.whl tortoisemarch --version)
+          test "$actual" = "tortoisemarch $expected"
+
+      - name: Save distributions for the upload job
+        if: github.event_name == 'release' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          packages-dir: dist
+          name: distributions
+          path: dist/
+          if-no-files-found: error
+
+  publish_testpypi:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [test, docs_deploy, package]
+    runs-on: ubuntu-latest
+    steps:
+      - *setup-uv
+      - &distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distributions
+          path: dist/
+
+      - name: Publish to TestPyPI
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}
+        run: |
+          uv publish --trusted-publishing never --no-attestations \
+            --publish-url https://test.pypi.org/legacy/ \
+            --check-url https://test.pypi.org/simple/
+
+  publish_pypi:
+    if: github.event_name == 'release' && github.event.action == 'published'
+    needs: [test, docs_build, package]
+    permissions:
+      id-token: write
+    runs-on: ubuntu-latest
+    steps:
+      - *setup-uv
+      - *distributions
+      - name: Sign the distributions
+        run: uvx pypi-attestations@0.0.32 sign dist/*.whl dist/*.tar.gz
+
+      - name: Publish to PyPI with trusted publishing
+        run: uv publish --trusted-publishing always

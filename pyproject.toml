@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "A Django-style migration system for Tortoise ORM"
 authors = [{ name = "Arnaud Blois", email = "opensource@arnaudblois.com" }]
 license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -18,9 +19,6 @@ Repository = "https://github.com/arnaudblois/tortoise-march"
 
 [project.scripts]
 tortoisemarch = "tortoisemarch.cli:main"
-
-[tool.poetry]
-packages = [{ include = "tortoisemarch", from = "src" }]
 
 [dependency-groups]
 dev = [
@@ -39,9 +37,12 @@ dev = [
 ]
 
 [build-system]
-requires = ["poetry-core>=2.0.0"]
-build-backend = "poetry.core.masonry.api"
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"
 
+[tool.uv.build-backend]
+# The distribution name would otherwise map to src/tortoise_march.
+module-name = "tortoisemarch"
 
 [tool.isort]
 profile = "black"

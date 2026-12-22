@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 - Reject unsupported index methods and predicates during generation to avoid silently creating plain indexes.
 - Target the original constraint name when dropping or restoring a composite unique rule on foreign keys or custom columns. Preserve named constraints across Python field renames that keep the same SQL column.
 - Exercise generated migration histories and rollback with Hypothesis. Run CI on PostgreSQL 16 and 19.
+- Use uv for development, CI, building and publishing. Verify the installed wheel's CLI before uploading the distributions.
 
 ### Upgrading from 0.1.0
 

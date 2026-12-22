@@ -267,7 +267,7 @@ work without a database.
 ```bash
 git clone https://github.com/arnaudblois/tortoise-march.git
 cd tortoise-march
-uv sync
+uv sync --locked
 uv run pytest -m "not postgres"
 uv run ruff check src tests
 uv run black --check src tests
