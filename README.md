@@ -1,180 +1,172 @@
-# 🐢 Tortoise March
+<h1 align="center">
+  <picture>
+    <source srcset="tortoise-march-logo-1.webp">
+    <img src="https://raw.githubusercontent.com/arnaudblois/tortoise-march/main/tortoise-march-logo-1.webp" width="192" alt="Tortoise March logo">
+  </picture>
+  <br>
+  Tortoise March
+</h1>
 
-> Slow and steady wins the schema migration.
+<p align="center">
+  <strong>PostgreSQL migrations for Tortoise ORM</strong><br>
+  <em>Slow and steady wins the schema migration.</em>
+</p>
 
-**Tortoise March** is a Django-style, Pythonic schema migration system for [Tortoise ORM](https://tortoise.github.io/), designed for clarity, reliability, and composability.
+<p align="center">
+  <a href="https://pypi.org/project/tortoise-march/"><img src="https://img.shields.io/pypi/v/tortoise-march?color=0a806b" alt="Latest release on PyPI"></a>
+  <a href="https://pypi.org/project/tortoise-march/"><img src="https://img.shields.io/pypi/pyversions/tortoise-march" alt="Supported Python versions"></a>
+  <a href="https://github.com/arnaudblois/tortoise-march/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-8462b2" alt="MIT license"></a>
+</p>
 
-Unlike Aerich, Tortoise March tracks model state explicitly, generates readable Python migrations, and lets you reason about your schema history instead of guessing what happened. It also supports writing data migrations and will support squashing in future versions.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#working-with-existing-rows">Data migrations</a> ·
+  <a href="#postgresql-constraints">PostgreSQL</a> ·
+  <a href="https://arnaudblois.github.io/tortoise-march/">Documentation</a>
+</p>
 
-Documentation: https://arnaudblois.github.io/tortoise-march/
+Tortoise March turns changes to your [Tortoise ORM](https://tortoise.github.io/)
+models into Python migrations. Review each file alongside the model change,
+preview the SQL, then apply it to PostgreSQL.
 
-## Why Tortoise March?
+- **One history for all apps.** Keep every schema change in one ordered
+  `migrations/` directory.
+- **Historical models.** Use `RunPython` to query rows with the fields
+  available at that step in the migration.
+- **PostgreSQL constraints.** Declare indexes, named constraints and extensions
+  on your models. March installs required extensions first.
 
-Tortoise March was originally developed when Tortoise ORM relied on Aerich for
-migrations and there was a need for a more Django-style workflow. Since
-Tortoise ORM `1.1.5`, Tortoise ships its own migration system. Tortoise March
-is still relevant if you want a migration tool that goes beyond the ORM's
-built-in schema surface and models PostgreSQL-specific requirements such as
-named constraints, expression-based exclusion constraints, and required
-extensions like `btree_gist`.
+## Quick start
 
-You may still prefer Tortoise March if you want:
-
-- a single, central migrations folder instead of more brittle per-app migration package
-- small, readable, fully linted Python migration files with predictable generated operations
-- first-class migration-state tracking for model-level indexes, constraints, and PostgreSQL extensions
-- explicit dependency ordering for prerequisite schema requirements such as extensions before dependent constraints
-
-Tortoise March is used in real production systems and has been battle-tested there.
-
----
-
-## Features
-
-- Tracks full model state over time and diffs it to generate migrations
-- Generates readable, Python-based migration files (no raw SQL)
-- Supports model-level indexes and constraints in migration state
-- Supports `UniqueConstraint` and `CheckConstraint` on Postgres
-- Supports PostgreSQL extensions as first-class migration requirements
-- Treats `unique_together` as a real unique constraint during extraction/diffing
-- Handles `AlterField(unique=...)` with named constraint DDL on Postgres
-- Supports custom logic through data migrations
-- Centralised migration folder for simplicity
-- Includes full integration tests with Postgres
-- Supports Postgres only for now
-- Planned squashing and optional per-app mode
-
----
-
-## Installation
+Use **Python 3.12+** and an empty **PostgreSQL** database. Set `DATABASE_URL`
+to its connection URL. Install with `pip install tortoise-march` or follow
+along with Poetry.
 
 ```bash
 poetry add tortoise-march
 ```
 
-If developing locally:
+### 1. Register your models
 
-```bash
-git clone https://github.com/arnaudblois/tortoise-march.git
-cd tortoise-march
-poetry install
-```
-
----
-
-## Usage
-
-Tortoise March relies on Tortoise’s app registry, so your models must be initialised before running commands. First, ensure your models are loaded:
+Already have a Tortoise configuration? [Point March at it](#2-configure-march)
+and skip the sample app. Otherwise, start with a single book model.
 
 ```python
-# myapp/__init__.py or wherever appropriate
-from tortoise import Tortoise
+# myproj/models.py
+from tortoise import fields, models
 
-await Tortoise.init(
-    modules={"models": ["myapp.models"]}
-)
+
+class Book(models.Model):
+    title = fields.CharField(max_length=200)
 ```
 
-### Configuration
+```python
+# myproj/settings.py
+import os
 
-You can configure TortoiseMarch via `pyproject.toml` (Poetry or any tooling that
-supports it) or a `.tortoisemarch.cfg` file.
+TORTOISE_ORM = {
+    "connections": {"default": os.environ["DATABASE_URL"]},
+    "apps": {
+        "models": {"models": ["myproj.models"], "default_connection": "default"},
+    },
+}
+```
 
-#### With Poetry (pyproject.toml)
+### 2. Configure March
+
+Add this section to `pyproject.toml` and run commands from the same directory.
+For a `src/myproj/` layout, also set `src_folder = "src"`.
 
 ```toml
 [tool.tortoisemarch]
 tortoise_orm = "myproj.settings:TORTOISE_ORM"
 location = "migrations"
-include_locations = [
-  { label = "myapp", path = "vendor/myapp/migrations" },
-]
 ```
 
-#### With .tortoisemarch.cfg
+The CLI imports the settings and initializes Tortoise for you. Keep database
+setup out of module imports so generating a file cannot create tables by accident.
 
-If you are not using Poetry (or prefer not to use `pyproject.toml`), create a
-`.tortoisemarch.cfg` in your project root:
+<details>
+<summary>Using a separate configuration file or including another app’s migrations</summary>
+
+March reads `.tortoisemarch.cfg` if `pyproject.toml` has no
+`[tool.tortoisemarch]` section. The optional `include_locations` value must be
+valid JSON in this file.
 
 ```ini
 [tortoisemarch]
 tortoise_orm = myproj.settings:TORTOISE_ORM
 location = migrations
-src_folder = .
-include_locations = [{"label": "myapp", "path": "vendor/myapp/migrations"}]
+include_locations = [{"label": "vendor", "path": "vendor/migrations"}]
 ```
 
-Note: `include_locations` must be valid JSON in `.tortoisemarch.cfg`.
+March plans pending migrations from included directories first. The label
+distinguishes `vendor:0001_initial` from your project's `0001_initial`.
+See [configuration examples](https://arnaudblois.github.io/tortoise-march/#configuration)
+for the TOML form.
 
-Included migrations are planned **before** your project migrations, but already
-applied migrations are never re-run. Their names are namespaced as
-`label:NNNN_name` in the migration recorder and CLI, so you can `--fake` them if
-your schema already includes those changes.
+</details>
 
-### Step 1: Generate migrations
+### 3. Generate, inspect and apply
 
 ```bash
 poetry run tortoisemarch makemigrations
+poetry run tortoisemarch show-sql 0001
 ```
 
-This creates a file in `migrations/` with operations like `CreateModel`, `AddField`, and so on.
-
-Tortoise March now also emits model-level schema operations such as
-`CreateIndex`, `AddConstraint`, `RemoveConstraint`, and `RenameConstraint`
-when your Tortoise models define indexes or constraints.
-
-`makemigrations` options:
-
-- `--empty` creates a data-migration stub with a `RunPython` placeholder.
-- `--name` sets a custom filename suffix.
-- `--location` overrides the migrations directory.
-- `--check-only` errors out if a migration would be written and prints the filename (useful in CI).
-
-### Step 2: Apply migrations
+Open `migrations/0001_initial.py` and find the `CreateModel` operation for `Book`.
+Check that the SQL creates the `book` table with a required `title` column.
+When you're ready, apply the migration and check that the files match the models.
 
 ```bash
 poetry run tortoisemarch migrate
+poetry run tortoisemarch makemigrations --check-only
 ```
 
-This applies any new migration files to your database.
+Expect `No changes detected.` Commit the migration with your model change.
 
-`migrate` options:
+## Commands
 
-- `tortoisemarch migrate 0002` migrates forward or backward to reach that target (number or unique prefix).
-- `--sql` previews the SQL (forward or backward) without executing.
-- `--fake` updates the migration recorder without running SQL (useful if you applied changes manually).
-- `--rewrite-history` resets recorder history and rebuilds it from current migration files (development-only, requires `--fake`).
+Run these with `poetry run tortoisemarch` or use `tortoisemarch` directly
+inside your virtual environment.
 
-Inspect the SQL for one migration file without applying it:
+| Command | What it does |
+| --- | --- |
+| `makemigrations --name add_slug` | Generate a named migration from model changes. |
+| `makemigrations --check-only` | Exit with an error if a migration is missing. Useful in CI. |
+| `makemigrations --empty --name fill_slugs` | Create a stub for a data migration. |
+| `show-sql 0002` | Print one file's forward SQL without connecting to PostgreSQL. |
+| `migrate --sql` | Preview pending SQL using the database's recorded history. |
+| `migrate` | Apply all pending migrations. |
+| `migrate 0002 --sql` | Preview the SQL needed to reach a target. |
+| `migrate 0002` | Move forward or backward, leaving the target applied. |
+
+**Checking changes.** `makemigrations` compares models with every migration
+file, including pending ones. This keeps generation independent of which
+migrations you've applied locally. A clean `--check-only` cannot detect manual
+edits to the database. Use `--location` to override the migration directory.
+
+**Rolling back.** Targets accept a unique prefix or a full name without `.py`.
+Going from `0004` to `0002` reverses `0004` and then `0003`. Preview first.
+Dropping a column loses its data, and some operations refuse automatic rollback.
+Review Python callbacks separately because SQL previews skip them.
+
+## Working with existing rows
+
+Suppose every book needs a required slug based on its ID. Existing rows need
+a value before PostgreSQL can enforce `NOT NULL`.
+
+**Add the column.** Start with `slug = fields.CharField(max_length=64, null=True)`
+on `Book`. Generate the schema change and a separate migration to fill in the slugs.
 
 ```bash
-poetry run tortoisemarch show-sql 0003
-poetry run tortoisemarch show-sql 0003_add_user_indexes
+poetry run tortoisemarch makemigrations --name add_slug
+poetry run tortoisemarch makemigrations --empty --name fill_slugs
 ```
 
-`show-sql` resolves either a unique numeric prefix or the full migration name,
-imports that one migration file, and renders its forward SQL without touching
-the migration recorder.
-
-Migration safety:
-
-- We store a SHA-256 checksum for each applied migration file.
-- We fail fast if an applied migration file is missing or has been modified.
-- We treat applied migrations as immutable history. To change behavior, add a new migration.
-
-### RunPython Historical Models
-
-`RunPython` can use historical models built from migration state instead of
-importing the live model modules.
-
-Supported callable signatures are:
-
-- `async def forwards(): ...`
-- `async def forwards(apps): ...`
-- `async def forwards(conn, schema_editor): ...`
-- `async def forwards(conn, schema_editor, apps): ...`
-
-Example:
+**Backfill the rows.** Replace the contents of `migrations/0003_fill_slugs.py`
+with this migration.
 
 ```python
 from tortoisemarch.base import BaseMigration
@@ -183,331 +175,122 @@ from tortoisemarch.operations import RunPython
 
 async def forwards(apps):
     Book = apps.get_model("Book")
-    for book in await Book.all():
-        book.title = book.title.upper()
-        await book.save(update_fields=["title"])
+    async for book in Book.filter(slug__isnull=True):
+        book.slug = f"book-{book.id}"
+        await book.save(update_fields=["slug"])
 
 
 class Migration(BaseMigration):
-    operations = [
-        RunPython(forwards),
-    ]
+    operations = [RunPython(forwards)]
 ```
 
-This matters when the live models no longer match the schema at that migration
-point. Tortoise March recreates temporary ORM models from the historical
-migration state, so queries align with the schema being migrated.
+**Why use `apps.get_model`?** Your current `Book` class may already include
+columns that don't exist at step `0003`. The historical model lets this
+migration run on a fresh database years later. It includes the schema, but
+omits custom methods and managers.
 
-Current caveats:
+**Make the field required.** Run `migrate` to apply both files. Verify that
+every row has a slug and that new writes supply one. Remove `null=True`,
+run `makemigrations`, confirm the backfill when prompted and apply the final
+migration.
 
-While historical models are schema-accurate for querying and saving rows, they are not a perfect reconstruction of every original Python model feature.
+This backfill deliberately has no reverse function. Clearing slugs on rollback
+could erase later edits. If your data change has a safe inverse, use
+`RunPython(forwards, reverse_func=backwards)`. See the
+[supported callback signatures](https://arnaudblois.github.io/tortoise-march/#runpython-historical-models).
 
-For instance, custom methods/managers and non-schema Python behavior are not preserved.
+## PostgreSQL constraints
 
-### Constraint support
+A room can have consecutive bookings, but two bookings for the same room
+must never overlap. PostgreSQL can enforce that rule even when two requests
+arrive at once.
 
-On Postgres, Tortoise March currently supports:
-
-- model-level `UniqueConstraint`
-- model-level `CheckConstraint`
-- `Meta.tortoisemarch_extensions` for PostgreSQL extensions such as `btree_gist`
-- `Meta.tortoisemarch_constraints` for TortoiseMarch-owned constraints such as `ExclusionConstraint`
-- `Meta.unique_together`, normalized as a unique constraint
-- single-column `unique=True` changes through `AlterField`
-
-#### Background
-
-Constraints are database rules that protect invariants even when application
-code is wrong or bypassed.
-
-- A unique constraint says that a value or combination of values must not appear twice.
-- A check constraint says that each row must satisfy a boolean SQL expression.
-- An exclusion constraint says that two rows must not conflict under a given operator set.
-
-In practice:
-
-- use a unique constraint for things like `email` uniqueness or `(tenant, slug)` uniqueness
-- use a check constraint for things like `age >= 18` or `starts_at < ends_at`
-- use an exclusion constraint for Postgres-specific "no overlap" rules such as room bookings or reservation windows
-
-Tortoise March treats these as first-class schema objects. That matters because
-they are not just implementation details of a column: they have names, can be
-renamed independently, and sometimes need `ADD CONSTRAINT` / `DROP CONSTRAINT`
-DDL instead of a simple column alteration.
-
-#### Defining Constraints In Tortoise Models
-
-When Tortoise ORM exposes a constraint object directly, define it on
-`Meta.constraints`. Tortoise March will extract it, keep it in migration state,
-diff it semantically, and emit model-level constraint operations.
-
-Example:
-
-```python
+```py
 from tortoise import fields, models
-from tortoise.constraints import CheckConstraint, UniqueConstraint
-
-
-class Member(models.Model):
-    email = fields.CharField(max_length=255)
-    age = fields.IntField()
-    tenant = fields.CharField(max_length=50)
-
-    class Meta:
-        constraints = (
-            UniqueConstraint(
-                fields=("tenant", "email"),
-                name="member_tenant_email_uniq",
-            ),
-            CheckConstraint(
-                check="age >= 18",
-                name="member_age_check",
-            ),
-        )
-```
-
-Legacy `unique_together` is also supported:
-
-```python
-class Meta:
-    unique_together = (("tenant", "slug"),)
-```
-
-Tortoise March normalizes that into a real unique constraint internally, so it
-diffs and migrates like the explicit form above.
-
-#### ExclusionConstraint Without ORM Support
-
-`ExclusionConstraint` is different: Tortoise ORM does not model it yet, so we
-do not pretend it is a native ORM feature. Instead, Tortoise March provides its
-own helper and a namespaced Meta attribute, `Meta.tortoisemarch_constraints`.
-
-This is deliberate:
-
-- it keeps the unsupported surface area clearly owned by Tortoise March
-- it avoids fragile workarounds around missing ORM features
-- it still lets migrations round-trip the schema cleanly
-
-Use TortoiseMarch's helper instead of Tortoise ORM's unsupported API surface:
-
-```python
-from tortoise import fields, models
-from tortoisemarch.constraints import ExclusionConstraint, FieldRef, RawSQL
+from tortoisemarch import ExclusionConstraint, FieldRef, PostgresExtension, RawSQL
 
 
 class Booking(models.Model):
-    practitioner = fields.ForeignKeyField(
-        "models.Practitioner",
-        related_name="bookings",
-    )
+    room = fields.IntField()
     start_at = fields.DatetimeField()
     end_at = fields.DatetimeField()
 
     class Meta:
+        tortoisemarch_extensions = (PostgresExtension("btree_gist"),)
         tortoisemarch_constraints = (
             ExclusionConstraint(
+                name="no_overlapping_bookings",
+                index_type="gist",
                 expressions=(
-                    (FieldRef("practitioner"), "="),
+                    (FieldRef("room"), "="),
                     (RawSQL("tstzrange(start_at, end_at, '[)')"), "&&"),
                 ),
-                name="bookings_no_overlap_per_practitioner",
-                index_type="gist",
-                condition="status IN ('held', 'confirmed', 'completed', 'no_show')",
             ),
         )
 ```
 
-The referenced model can be any normal Tortoise model, for example:
+Here, `btree_gist` lets the GiST index compare room numbers for equality.
+The range includes its start and excludes its end (`[)`), so one booking
+can start the moment another ends. March resolves `FieldRef` to a database
+column and emits `RawSQL` verbatim. Use only trusted, static SQL expressions.
 
-```python
-class Practitioner(models.Model):
-    id = fields.IntField(primary_key=True)
+For unique and check constraints, import `UniqueConstraint` and `CheckConstraint`
+from `tortoise.migrations.constraints` and declare them on `Meta.constraints`.
+March also tracks `unique_together` and `unique=True`. Conditional unique
+constraints are unsupported.
+
+Renaming a constraint produces `RenameConstraint`. Changing its rule produces
+a removal and an addition. See the
+[constraint guide](https://arnaudblois.github.io/tortoise-march/#constraints)
+for more examples.
+
+## Protecting history
+
+March records each applied file's name and SHA-256 checksum in
+`tortoisemarch_applied_migrations`. Even reformatting a file changes its
+checksum. If a file is missing or has changed, restore it from version control
+and put corrections in a new migration.
+
+- Use `migrate --fake` only after verifying that the database already reflects
+  **every step** in the plan. It updates the recorder and skips the operations.
+- Reserve `migrate --fake --rewrite-history` for disposable development databases.
+  It replaces recorded history from the current files and cannot repair schema drift.
+
+## Development
+
+The test suite **drops and recreates the public schema** in `testdb` on
+`localhost:5445` before each test. Use the disposable PostgreSQL 18 service
+in [compose.yml](https://github.com/arnaudblois/tortoise-march/blob/main/compose.yml).
+
+```bash
+git clone https://github.com/arnaudblois/tortoise-march.git
+cd tortoise-march
+poetry install
+docker compose up -d postgres
+docker compose exec postgres pg_isready -U postgres -d testdb
 ```
 
-`expressions` is a tuple of `(expression_node, operator)` pairs where the node is
-one of:
-
-- `FieldRef("practitioner")` for normal field/column references
-- `RawSQL("tstzrange(start_at, end_at, '[)')")` for verbatim SQL expressions
-- a plain string like `"room"` for backwards-compatible field refs
-
-Tortoise March validates `FieldRef(...)` names against the extracted model
-schema, resolves logical field names to physical database columns when needed,
-and renders PostgreSQL `EXCLUDE USING ...` DDL during migration. `RawSQL(...)`
-is emitted verbatim, but PostgreSQL still requires exclusion/index expressions
-to be immutable. In particular, buffered `tstzrange(...)` expressions that add
-or subtract intervals from `timestamptz` values are rejected by PostgreSQL and
-therefore rejected by TortoiseMarch too. If you need a buffered booking window,
-store that range in a real column and reference the column with `FieldRef(...)`.
-
-#### PostgreSQL Extensions
-
-Some PostgreSQL schema features depend on extensions being installed before the
-constraint or index can be created. A common example is `btree_gist`, which is
-required for GiST exclusion constraints that compare UUID values with `=`.
-
-Declare those requirements in the same model `Meta` class with
-`Meta.tortoisemarch_extensions`:
-
-```python
-from tortoise import fields, models
-from tortoisemarch.constraints import ExclusionConstraint, FieldRef, RawSQL
-from tortoisemarch.extensions import PostgresExtension
-
-
-class Practitioner(models.Model):
-    id = fields.UUIDField(primary_key=True)
-
-
-class Booking(models.Model):
-    id = fields.UUIDField(primary_key=True)
-    practitioner = fields.ForeignKeyField(
-        "models.Practitioner",
-        related_name="bookings",
-    )
-    start_at = fields.DatetimeField()
-    end_at = fields.DatetimeField()
-
-    class Meta:
-        tortoisemarch_extensions = (
-            PostgresExtension("btree_gist"),
-        )
-        tortoisemarch_constraints = (
-            ExclusionConstraint(
-                expressions=(
-                    (FieldRef("practitioner"), "="),
-                    (RawSQL("tstzrange(start_at, end_at, '[)')"), "&&"),
-                ),
-                name="bookings_no_overlap_per_practitioner",
-                index_type="gist",
-            ),
-        )
-```
-
-Tortoise March deduplicates identical extension declarations across models,
-tracks them at project state level, and emits explicit `AddExtension` /
-`RemoveExtension` operations in generated migrations.
-
-When a migration adds both an extension and a dependent constraint, Tortoise
-March orders the extension first so a fresh PostgreSQL database can replay the
-migration without manual edits.
-
-#### What Tortoise March Does With Constraints
-
-Once extracted from your model definitions, Tortoise March:
-
-- stores constraints explicitly in migration state instead of collapsing them into generic metadata
-- compares them semantically during diffing, so a pure rename becomes `RenameConstraint`
-- emits `AddConstraint` and `RemoveConstraint` when the rule itself changes
-- preserves custom names when you provide them
-- generates deterministic fallback names when you do not
-- maps logical field names to actual database column names before generating SQL
-
-For example:
-
-- changing only the name of a unique, check, or exclusion constraint produces a rename
-- changing the columns of a unique constraint produces remove + add
-- changing the operator set or condition of an exclusion constraint produces remove + add
-- toggling `unique=True` on a field uses named constraint DDL rather than pretending it is just an index
-
-This means migration history stays readable and reviewable. You can see whether
-you renamed a constraint, changed its semantics, or introduced a brand new rule.
-
-Not supported yet:
-
-- conditional unique constraints
-
----
-
-## Project Layout
-
-```
-src/
-├── tortoisemarch/
-│   ├── introspect.py
-│   ├── loader.py
-│   ├── differ.py
-│   ├── operations.py
-│   ├── writer.py
-│   ├── makemigrations.py
-│   ├── migrate.py
-│   └── migrations/
-│       ├── 0001_initial.py
-│       └── ...
-```
-
----
-
-## Running Tests
+Once PostgreSQL reports that it is accepting connections, run the tests.
 
 ```bash
 poetry run pytest
+docker compose down
 ```
 
-Tests include both unit-level operations and real database integration using asyncpg.
+Preview the documentation with `poetry run mkdocs serve`.
+[Issues](https://github.com/arnaudblois/tortoise-march/issues) and pull
+requests are welcome.
 
----
+<details>
+<summary>Publishing a release</summary>
 
-## Release Process
+Update the version in `pyproject.toml` and merge it into `main`. Tag that
+commit with the matching version, with or without a leading `v`, and push
+the tag. Publish a GitHub Release from that tag to start the
+[PyPI workflow](https://github.com/arnaudblois/tortoise-march/actions/workflows/ci.yml).
+The workflow verifies the version and uses PyPI trusted publishing.
+Pushes to `main` publish development builds to TestPyPI.
 
-PyPI publishing is automated via GitHub Actions using trusted publishing.
-Before the first release, add GitHub Actions trusted publishers on PyPI and
-TestPyPI for this repository and the `ci.yml` workflow.
-No PyPI API tokens are required.
+</details>
 
-1. Update the package version in `pyproject.toml` (for example `0.1.0`).
-2. Merge that version change to `main`.
-3. Create and push a tag for the same version:
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-4. In GitHub, create a Release from that tag and click **Publish release**.
-
-Publishing happens on the `release.published` event (not on tag push alone).
-The workflow verifies that the release tag matches the package version in
-`pyproject.toml` (both `0.1.0` and `v0.1.0` are accepted).
-
-If you later add a GitHub Actions environment for publishing, register the same
-environment name in PyPI so the OIDC claims continue to match.
-
----
-
-## Documentation
-
-Published docs: https://arnaudblois.github.io/tortoise-march/
-
-Build and serve locally:
-
-```bash
-poetry run mkdocs serve
-```
-
----
-
-## Contributing
-
-Feel free to open issues or pull requests. All contributions are welcome.
-
-Current roadmap includes:
-
-- Migration squashing
-- Optional per-app migration folders
-- SQLite and MySQL support
-
----
-
-## License
-
-MIT © [Arnaud Blois](https://github.com/arnaudblois)
-
----
-
-## Philosophy
-
-> Slow and steady wins the schema migration.
-
-Migrations should be clear, predictable, and maintainable.  
-Tortoise March focuses on readability and developer trust, so you can evolve your schema without stress.
+[MIT](https://github.com/arnaudblois/tortoise-march/blob/main/LICENSE) © [Arnaud Blois](https://github.com/arnaudblois)
