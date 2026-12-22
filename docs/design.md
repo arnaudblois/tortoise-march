@@ -106,12 +106,12 @@ PostgreSQL server. The tests share a database and reset the public schema,
 so run them serially. During development, narrow the run by behaviour.
 
 ```bash
-poetry run pytest -m "not postgres"
-poetry run pytest -m postgres tests/test_schema_fidelity_integration.py
-poetry run pytest
-poetry run ruff check src tests
-poetry run black --check src tests
-poetry run mkdocs build --strict
+uv run pytest -m "not postgres"
+uv run pytest -m postgres tests/test_schema_fidelity_integration.py
+uv run pytest
+uv run ruff check src tests
+uv run black --check src tests
+uv run mkdocs build --strict
 ```
 
 For a new schema feature, test the full sequence.
@@ -151,8 +151,8 @@ repeat a run with a fixed seed, use the following commands. Add
 `-m "not postgres"` to work offline.
 
 ```bash
-poetry run pytest tests/test_migration_properties.py tests/test_model_ordering.py --hypothesis-show-statistics
-poetry run pytest tests/test_migration_properties.py --hypothesis-seed=42
+uv run pytest tests/test_migration_properties.py tests/test_model_ordering.py --hypothesis-show-statistics
+uv run pytest tests/test_migration_properties.py --hypothesis-seed=42
 ```
 
 Hypothesis shrinks failures to a smaller input and caches examples in

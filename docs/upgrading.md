@@ -12,8 +12,8 @@ This version of March requires Tortoise ORM 1.1.8 or later (below 2.0). Run
 migration generation and preview the pending SQL.
 
 ```bash
-poetry run tortoisemarch makemigrations
-poetry run tortoisemarch migrate --sql
+uv run tortoisemarch makemigrations
+uv run tortoisemarch migrate --sql
 ```
 
 Compare the SQL with your database. In particular, if you previously repaired
@@ -23,8 +23,8 @@ make those same changes again. Keep your applied migration files intact.
 After reviewing the migration, apply it and check that generation is stable.
 
 ```bash
-poetry run tortoisemarch migrate
-poetry run tortoisemarch makemigrations --check-only
+uv run tortoisemarch migrate
+uv run tortoisemarch makemigrations --check-only
 ```
 
 ## Integer primary keys
@@ -70,7 +70,7 @@ same, future migration generation preserves the old SQL default.
 To keep the Python default and remove the SQL default, generate an empty migration.
 
 ```bash
-poetry run tortoisemarch makemigrations --empty --name remove_stock_default
+uv run tortoisemarch makemigrations --empty --name remove_stock_default
 ```
 
 Replace its contents with the following code, adapting the model, table and
@@ -162,8 +162,8 @@ applied on that database with `--fake`. For a repair in migration 0007,
 preview the route and confirm that it contains only that repair.
 
 ```bash
-poetry run tortoisemarch migrate 0007 --sql
-poetry run tortoisemarch migrate 0007 --fake
+uv run tortoisemarch migrate 0007 --sql
+uv run tortoisemarch migrate 0007 --fake
 ```
 
 This records the migration and its checksum without executing its SQL. Fresh
