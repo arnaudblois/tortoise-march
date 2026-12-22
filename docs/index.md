@@ -42,37 +42,33 @@ Tortoise March is used in real production systems and has been battle-tested the
 
 ## Install
 
+From the application directory, add Tortoise March to your uv project.
+
 ```bash
-poetry add tortoise-march
+uv add tortoise-march
 ```
 
-Developing locally:
+For local development, clone the repository and install the development tools.
 
 ```bash
 git clone https://github.com/arnaudblois/tortoise-march.git
 cd tortoise-march
-poetry install
+uv sync
 ```
 
 ---
 
 ## Quick start
 
-Tortoise March relies on Tortoise’s app registry, so your models must be initialised before running commands. Make sure your models are registered with Tortoise:
-
-```python
-# e.g. myapp/__init__.py
-from tortoise import Tortoise
-
-await Tortoise.init(modules={"models": ["myapp.models"]})
-```
+Run the migration commands from your application directory. Using `uv run`
+gives the CLI access to your application's dependencies. The CLI imports
+your settings and initializes Tortoise for you.
 
 ### Configuration
 
-You can configure TortoiseMarch via `pyproject.toml` (Poetry or any tooling that
-supports it) or a `.tortoisemarch.cfg` file.
+Configure Tortoise March in `pyproject.toml` or `.tortoisemarch.cfg`.
 
-#### With Poetry (pyproject.toml)
+#### With pyproject.toml
 
 ```toml
 [tool.tortoisemarch]
@@ -85,8 +81,8 @@ include_locations = [
 
 #### With .tortoisemarch.cfg
 
-If you are not using Poetry (or prefer not to use `pyproject.toml`), create a
-`.tortoisemarch.cfg` in your project root:
+If `pyproject.toml` has no `[tool.tortoisemarch]` section, March reads
+`.tortoisemarch.cfg` from the project root.
 
 ```ini
 [tortoisemarch]
@@ -106,13 +102,13 @@ schema already includes those changes.
 Generate migrations:
 
 ```bash
-poetry run tortoisemarch makemigrations
+uv run tortoisemarch makemigrations
 ```
 
 Apply them:
 
 ```bash
-poetry run tortoisemarch migrate
+uv run tortoisemarch migrate
 ```
 
 New files will appear under `migrations/` with operations like `CreateModel`, `AddField`, `RenameField`, and friends.
@@ -134,8 +130,8 @@ New files will appear under `migrations/` with operations like `CreateModel`, `A
 Inspect the SQL for one migration file without applying it:
 
 ```bash
-poetry run tortoisemarch show-sql 0003
-poetry run tortoisemarch show-sql 0003_add_user_indexes
+uv run tortoisemarch show-sql 0003
+uv run tortoisemarch show-sql 0003_add_user_indexes
 ```
 
 `show-sql` resolves either a unique numeric prefix or the full migration name,
@@ -412,11 +408,21 @@ src/
 
 ## Tests
 
+Use a disposable PostgreSQL instance. The tests drop and recreate the public
+schema in `testdb` on `localhost:5445` before each test. Start the service
+from `compose.yml` in your local checkout of Tortoise March.
+
 ```bash
-poetry run pytest
+docker compose up -d postgres
+docker compose exec postgres pg_isready -U postgres -d testdb
 ```
 
-Includes unit tests for operations and integration tests against Postgres.
+Once PostgreSQL is accepting connections, run the unit and integration tests.
+
+```bash
+uv run pytest
+docker compose down
+```
 
 ---
 

@@ -40,12 +40,17 @@ preview the SQL, then apply it to PostgreSQL.
 ## Quick start
 
 Use **Python 3.12+** and an empty **PostgreSQL** database. Set `DATABASE_URL`
-to its connection URL. Install with `pip install tortoise-march` or follow
-along with Poetry.
+to its connection URL. From your application directory, add Tortoise March
+with [uv](https://docs.astral.sh/uv/). If you're starting in an empty
+directory, run `uv init --bare` first.
 
 ```bash
-poetry add tortoise-march
+uv add tortoise-march
 ```
+
+Use `uv run` so the CLI can import your application's settings, models and
+dependencies. If you installed with `pip install tortoise-march` in an
+active virtual environment, omit `uv run` throughout.
 
 ### 1. Register your models
 
@@ -111,8 +116,8 @@ for the TOML form.
 ### 3. Generate, inspect and apply
 
 ```bash
-poetry run tortoisemarch makemigrations
-poetry run tortoisemarch show-sql 0001
+uv run tortoisemarch makemigrations
+uv run tortoisemarch show-sql 0001
 ```
 
 Open `migrations/0001_initial.py` and find the `CreateModel` operation for `Book`.
@@ -120,16 +125,15 @@ Check that the SQL creates the `book` table with a required `title` column.
 When you're ready, apply the migration and check that the files match the models.
 
 ```bash
-poetry run tortoisemarch migrate
-poetry run tortoisemarch makemigrations --check-only
+uv run tortoisemarch migrate
+uv run tortoisemarch makemigrations --check-only
 ```
 
 Expect `No changes detected.` Commit the migration with your model change.
 
 ## Commands
 
-Run these with `poetry run tortoisemarch` or use `tortoisemarch` directly
-inside your virtual environment.
+Prefix each command with `uv run tortoisemarch`.
 
 | Command | What it does |
 | --- | --- |
@@ -161,8 +165,8 @@ a value before PostgreSQL can enforce `NOT NULL`.
 on `Book`. Generate the schema change and a separate migration to fill in the slugs.
 
 ```bash
-poetry run tortoisemarch makemigrations --name add_slug
-poetry run tortoisemarch makemigrations --empty --name fill_slugs
+uv run tortoisemarch makemigrations --name add_slug
+uv run tortoisemarch makemigrations --empty --name fill_slugs
 ```
 
 **Backfill the rows.** Replace the contents of `migrations/0003_fill_slugs.py`
@@ -265,7 +269,7 @@ in [compose.yml](https://github.com/arnaudblois/tortoise-march/blob/main/compose
 ```bash
 git clone https://github.com/arnaudblois/tortoise-march.git
 cd tortoise-march
-poetry install
+uv sync
 docker compose up -d postgres
 docker compose exec postgres pg_isready -U postgres -d testdb
 ```
@@ -273,11 +277,11 @@ docker compose exec postgres pg_isready -U postgres -d testdb
 Once PostgreSQL reports that it is accepting connections, run the tests.
 
 ```bash
-poetry run pytest
+uv run pytest
 docker compose down
 ```
 
-Preview the documentation with `poetry run mkdocs serve`.
+Preview the documentation with `uv run mkdocs serve`.
 [Issues](https://github.com/arnaudblois/tortoise-march/issues) and pull
 requests are welcome.
 
