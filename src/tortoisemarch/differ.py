@@ -1126,33 +1126,62 @@ def _diff_many_to_many(
     return before, after
 
 
-def _model_relation_names(model: ModelState) -> Iterator[str]:
-    """Yield the table, standalone indexes and constraint-backed indexes."""
+# None denotes the schema-wide relation namespace. A table name denotes
+# that table's constraint namespace, shared by every kind of constraint.
+type _ObjectNames = set[tuple[str | None, str]]
+
+
+def _identifier(name: str) -> str:
+    """Compare names as PostgreSQL stores them, including the byte limit."""
+    return name.encode("utf-8")[:63].decode("utf-8", errors="ignore")
+
+
+def _constraint_names(table: str, name: str, kind: ConstraintKind) -> _ObjectNames:
+    physical = _identifier(name)
+    names: _ObjectNames = {(table.lower(), physical)}
+    if kind != ConstraintKind.CHECK:
+        names.add((None, physical))
+    return names
+
+
+def _field_names(table: str, field: str, opts: dict, field_type: str) -> _ObjectNames:
+    """Count a UNIQUE's backing index instead of a redundant field index."""
+    if opts.get("primary_key") or not (opts.get("unique") or opts.get("index")):
+        return set()
+    column = opts.get("db_column") or (
+        f"{field}_id" if field_type in FK_TYPES else field
+    )
+    unique = bool(opts.get("unique"))
+    name = default_index_name(table, (column,), unique=unique)
+    if unique:
+        return _constraint_names(table, name, ConstraintKind.UNIQUE)
+    return {(None, _identifier(name))}
+
+
+def _model_object_names(model: ModelState) -> Iterator[tuple[str | None, str]]:
+    """Yield the table, standalone indexes, constraints and backing indexes."""
     table = model.db_table.lower()
-    yield table
+    yield None, table
     for index in _model_indexes(model):
-        yield index.name or default_index_name(
+        yield None, index.name or default_index_name(
             table,
             index.columns,
             unique=index.unique,
         )
     for fs in _schema_fields(model).values():
-        if not fs.primary_key and (fs.index or fs.unique):
-            columns = _physical_index_columns(model, (fs.name,))
-            yield default_index_name(table, columns, unique=fs.unique)
+        if fs.index or fs.unique:
+            yield from _field_names(table, fs.name, fs.options, fs.field_type)
     for constraint in model.constraints:
-        # CHECK constraints have table-local names and no backing index.
-        if constraint.kind != ConstraintKind.CHECK:
-            yield constraint_db_name(table, constraint)
+        name = constraint_db_name(table, constraint)
+        yield from _constraint_names(table, name, constraint.kind)
 
 
 def _relation_names(state: ProjectState) -> set[str]:
-    """Validate PostgreSQL's shared namespace for tables and backing indexes."""
+    """Validate both namespaces and return occupied schema-wide names."""
     owners: dict[str, str] = {}
 
     def reserve(name: str, owner: str) -> None:
-        # Quoted identifiers are case-sensitive and limited to 63 bytes.
-        physical = name.encode("utf-8")[:63].decode("utf-8", errors="ignore")
+        physical = _identifier(name)
         if physical in owners:
             msg = (
                 f"Conflicting PostgreSQL relation name {physical!r} "
@@ -1162,8 +1191,15 @@ def _relation_names(state: ProjectState) -> set[str]:
         owners[physical] = owner
 
     for model in state.model_states.values():
-        for name in _model_relation_names(model):
-            reserve(name, model.name)
+        constraints = set()
+        for scope, name in _model_object_names(model):
+            if scope is None:
+                reserve(name, model.name)
+            elif name in constraints:
+                msg = f"Conflicting constraint name {name!r} on table {scope!r}."
+                raise InvalidMigrationError(msg)
+            else:
+                constraints.add(name)
     for rel in state.many_to_many.values():
         if rel.managed:
             reserve(rel.through, rel.key)
@@ -1173,27 +1209,72 @@ def _relation_names(state: ProjectState) -> set[str]:
     return set(owners)
 
 
-def _order_constraint_renames(
-    renames: list[RenameConstraint],
-) -> list[RenameConstraint]:
-    """Free the destination of each rename first. Swaps need a temporary name."""
+def _object_changes(op: Operation) -> tuple[_ObjectNames, _ObjectNames]:
+    """Return names held before and after each operation in the change phase."""
+    if isinstance(op, RenameConstraint):
+        return (
+            _constraint_names(op.db_table, op.old_name, op.old_constraint.kind),
+            _constraint_names(op.db_table, op.new_name, op.new_constraint.kind),
+        )
+    if isinstance(op, AlterField):
+        old, new = op.old_options, op.new_options
+        return (
+            _field_names(op.db_table, op.field_name, old, old["type"]),
+            _field_names(op.db_table, op.new_name or op.field_name, new, new["type"]),
+        )
+    if isinstance(op, AddField):
+        return set(), _field_names(
+            op.db_table,
+            op.field_name,
+            op.options,
+            op.field_type,
+        )
+    if isinstance(op, CreateModel):
+        names: _ObjectNames = {(None, _identifier(op.db_table.lower()))}
+        for field, kind, opts in op.fields:
+            names.update(_field_names(op.db_table, field, opts, kind))
+        return set(), names
+    return set(), set()
 
-    def key(op: RenameConstraint, name: str) -> tuple[str, str]:
-        scope = op.db_table if op.old_constraint.kind == ConstraintKind.CHECK else ""
-        return scope, name
 
-    pending = list(renames)
+def _order_object_changes(changes: list[Operation]) -> list[Operation]:
+    """Move only the operations needed to free an occupied destination.
+
+    Preserve the existing FK order for new tables. Reversing the result
+    releases each destination before its previous owner reclaims it.
+    """
+    releases = {}
+    claims = []
+    for index, op in enumerate(changes):
+        old, new = _object_changes(op)
+        for key in old - new:
+            releases[key] = index
+        claims.append(new - old)
+
     ordered = []
-    while pending:
-        sources = {key(op, op.old_name) for op in pending}
-        for op in pending:
-            if op.old_name == op.new_name or key(op, op.new_name) not in sources:
-                pending.remove(op)
-                ordered.append(op)
-                break
-        else:
-            msg = "Overlapping constraint renames. Use separate migrations."
+    visiting = set()
+    done = set()
+
+    def emit(index: int) -> None:
+        if index in done:
+            return
+        if index in visiting:
+            names = sorted({name for _, name in claims[index]})
+            msg = (
+                f"Overlapping constraint renames or field index changes at {names!r}. "
+                "Use a temporary name in a separate migration."
+            )
             raise InvalidMigrationError(msg)
+        visiting.add(index)
+        dependencies = {releases[key] for key in claims[index] if key in releases}
+        for dependency in sorted(dependencies):
+            emit(dependency)
+        visiting.remove(index)
+        done.add(index)
+        ordered.append(changes[index])
+
+    for index in range(len(changes)):
+        emit(index)
     return ordered
 
 
@@ -1307,10 +1388,11 @@ def diff_states(
         for name in reversed(_toposort_models_by_fk(removed))
     )
 
+    changes: list[Operation] = []
     additions: list[Operation] = []
     for name in _toposort_models_by_fk(added):
         new_model = added[name]
-        ops.append(CreateModel.from_model_state(new_model))
+        changes.append(CreateModel.from_model_state(new_model))
         additions.extend(
             CreateIndex(
                 model_name=new_model.name,
@@ -1341,14 +1423,9 @@ def diff_states(
             model_name=new_model.name,
         )
 
-    # New FK targets now exist. Install the remaining objects after their
-    # columns. Reversing this sequence releases the new names first.
-    ops.extend(op for op in fields if not isinstance(op, RemoveField))
-    ops.extend(
-        _order_constraint_renames(
-            [op for op in objects if isinstance(op, RenameConstraint)],
-        ),
-    )
+    changes.extend(op for op in fields if not isinstance(op, RemoveField))
+    changes.extend(op for op in objects if isinstance(op, RenameConstraint))
+    ops.extend(_order_object_changes(changes))
     ops.extend(additions)
     ops.extend(op for op in objects if isinstance(op, (CreateIndex, AddConstraint)))
     ops.extend(association_changes)

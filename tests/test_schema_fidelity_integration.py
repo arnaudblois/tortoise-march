@@ -13,7 +13,7 @@ from tortoise.exceptions import IntegrityError
 
 from tests.conftest import DATABASE_URL
 from tortoisemarch.differ import diff_states
-from tortoisemarch.exceptions import NotReversibleMigrationError
+from tortoisemarch.exceptions import InvalidMigrationError, NotReversibleMigrationError
 from tortoisemarch.extractor import extract_project_state
 from tortoisemarch.loader import load_migration_state
 from tortoisemarch.makemigrations import makemigrations
@@ -1098,3 +1098,92 @@ async def test_transfer_named_index_across_models(project, before, after):
         )
         assert rows == [{"tablename": expected}]
         await Tortoise.close_connections()
+
+
+@pytest.mark.parametrize(("flag", "suffix"), [("db_index", "idx"), ("unique", "uniq")])
+@pytest.mark.parametrize("rename", [False, True])
+async def test_transfer_implicit_index_across_models(project, flag, suffix, rename):
+    """Both a.b_c and a_b.c derive the same physical index name."""
+    config, migrations, generate = project
+
+    def models(*, transfer):
+        left = "prior" if rename and not transfer else "b_c"
+        right = "later" if rename and transfer else "c"
+        return f"""
+        from tortoise import fields, models
+        class A(models.Model):
+            b_c = fields.IntField(source_field="{left}", {flag}={rename or transfer})
+        class AB(models.Model):
+            c = fields.IntField(source_field="{right}", {flag}={rename or not transfer})
+            class Meta:
+                table = "a_b"
+        """
+
+    await generate(models(transfer=False))
+    await migrate(config, migrations)
+    await generate(models(transfer=True))
+    await assert_stable(config, migrations)
+    conn = await asyncpg.connect(DATABASE_URL)
+    try:
+        await conn.execute("INSERT INTO a VALUES (1, 7); INSERT INTO a_b VALUES (2, 9)")
+        name = f"a_b_c_{suffix}"
+        for target, owner in [(None, "a"), ("0001", "a_b")]:
+            sql = await migrate(config, migrations, target=target, sql=True)
+            assert name in sql
+            await migrate(config, migrations, target=target)
+            assert (
+                await conn.fetchval(
+                    "SELECT tablename FROM pg_indexes WHERE indexname=$1",
+                    name,
+                )
+                == owner
+            )
+            assert tuple(await conn.fetchrow("SELECT * FROM a")) == (1, 7)
+            assert tuple(await conn.fetchrow("SELECT * FROM a_b")) == (2, 9)
+    finally:
+        await conn.close()
+
+
+def _mixed_constraints(unique, check):
+    """Build two differently typed constraints on one table."""
+    return f"""
+        from tortoise import fields, models
+        from tortoise.migrations.constraints import CheckConstraint, UniqueConstraint
+        class Item(models.Model):
+            value = fields.IntField()
+            class Meta:
+                constraints = [
+                    UniqueConstraint(fields=("value",), name="{unique}"),
+                    CheckConstraint(check="value > 0", name="{check}"),
+                ]
+    """
+
+
+async def test_mixed_constraint_swap(project):
+    """A CHECK and UNIQUE cannot trade names directly on the same table."""
+    config, migrations, generate = project
+    await generate(_mixed_constraints("one", "two"))
+    await migrate(config, migrations)
+    with pytest.raises(InvalidMigrationError, match="temporary name"):
+        await generate(_mixed_constraints("two", "one"))
+    assert not list(migrations.glob("0002_*.py"))
+
+
+async def test_mixed_constraint_rename_chain(project):
+    """A UNIQUE must vacate its table-local name before a CHECK can take it."""
+    config, migrations, generate = project
+    await generate(_mixed_constraints("one", "two"))
+    await migrate(config, migrations)
+    await generate(_mixed_constraints("three", "one"))
+    await assert_stable(config, migrations)
+    conn = await asyncpg.connect(DATABASE_URL)
+    try:
+        for target, unique, check in [(None, "three", "one"), ("0001", "one", "two")]:
+            await migrate(config, migrations, target=target)
+            rows = await conn.fetch(
+                "SELECT contype::text, conname FROM pg_constraint "
+                "WHERE conrelid='item'::regclass AND contype IN ('u', 'c')",
+            )
+            assert dict(rows) == {"u": unique, "c": check}
+    finally:
+        await conn.close()

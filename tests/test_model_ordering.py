@@ -450,3 +450,35 @@ def test_reject_cyclic_constraint_renames():
 
     with pytest.raises(InvalidMigrationError, match="Overlapping constraint renames"):
         diff_states(constraints("one", "two"), constraints("two", "one"))
+
+
+@pytest.mark.parametrize("new_table", [False, True])
+def test_implicit_index_released_before_creating_table_or_column(*, new_table):
+    """New table and column definitions can also claim an existing index name."""
+    before = _model("AB", "a_b")
+    before.field_states["c"] = FieldState("c", "IntField", index=True)
+    after = _model("AB", "a_b")
+    after.field_states["c"] = FieldState("c", "IntField")
+    target = _model("A", "a")
+    target.field_states["code"] = FieldState(
+        "code",
+        "IntField",
+        index=True,
+        db_column="b_c",
+        null=True,
+    )
+    old = _ps(before) if new_table else _ps(before, _model("A", "a"))
+    new = _ps(after, target)
+    changes = diff_states(old, new)
+    assert [op.db_table for op in changes] == ["a_b", "a"]
+    for op in changes:
+        op.mutate_state(old)
+    assert diff_states(old, new) == []
+
+
+def test_independent_check_constraint_does_not_reserve_an_index_name():
+    """Only constraints on the same table compete for a CHECK's name."""
+    a, b = _model("A", "a"), _model("B", "b")
+    a.constraints = [ConstraintState(kind="check", check="id > 0", name="shared")]
+    b.constraints = [ConstraintState(kind="unique", columns=("id",), name="shared")]
+    assert diff_states(ProjectState(), _ps(a, b))

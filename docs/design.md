@@ -60,9 +60,10 @@ A self-reference is legal inside its own table definition. A cycle spanning
 multiple tables needs separate creation and constraint steps. Remove foreign
 keys on surviving tables before dropping their targets.
 
-PostgreSQL shares one namespace across tables, indexes and the backing
-indexes of unique and exclusion constraints. March plans removals across
-all models before creating replacements. It removes dependent indexes
+PostgreSQL constraint names must be distinct within a table. Unique and
+exclusion constraints also need a free name for their backing index in
+the schema. March checks both namespaces, including indexes created,
+removed or renamed by `AlterField`. It removes dependent indexes
 before their columns, then drops obsolete tables after detaching incoming
 foreign keys. Rollback releases replacement names before restoring old objects.
 A cycle of constraint renames needs a temporary name in a separate migration.

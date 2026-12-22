@@ -21,7 +21,7 @@ All notable changes to this project will be documented in this file.
 - Use uv for development, CI, building and publishing. Verify the installed wheel's CLI before uploading the distributions.
 - Name foreign keys explicitly and shorten long names with a digest of the full name. New changes to legacy keys resolve the constraint by column and stop on missing or ambiguous matches.
 - Retain physical column, index and uniqueness information when renaming fields with 0.1.0 SQL defaults.
-- Release schema-wide index and constraint names before reusing them on another table. Reject conflicting names and cyclic constraint renames during generation.
+- Release index names before reusing them across tables, including indexes managed by field changes. Check table-local constraint names and schema-wide index names together to reject cyclic renames during generation.
 - Serialize migration generation across processes with filelock and publish complete files atomically, including when two writers choose different slugs.
 - Test Python 3.12 with Tortoise ORM 1.1.8 alongside Python 3.13 with the locked dependencies.
 
