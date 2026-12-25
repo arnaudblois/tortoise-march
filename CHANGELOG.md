@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.2.0b2
+
+### Changed
+
+- Require filelock 4.7.0 or later in the 4.x series. Refresh locked dependencies, including Tortoise ORM 1.2.0, asyncpg 0.32.0 and Black 26.12.0.
+- Pass optional column names by keyword when calling schema editor methods. Use `new_name` for `alter_field()` and `old_db_column` and `new_db_column` for `rename_field()`.
+
 ## 0.2.0b1
 
 ### Fixed and added
