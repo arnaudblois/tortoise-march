@@ -1,0 +1,712 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+        <link rel="prev" href="..">
+      
+      
+        <link rel="next" href="../upgrading/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>PostgreSQL - Tortoise March</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#postgresql-schema-decisions" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Tortoise March" class="md-header__button md-logo" aria-label="Tortoise March" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tortoise March
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              PostgreSQL
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Tortoise March" class="md-nav__button md-logo" aria-label="Tortoise March" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Tortoise March
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#defaults-and-identity-columns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Defaults and identity columns
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#indexes-and-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indexes and constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#preventing-overlapping-bookings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preventing overlapping bookings
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#relations-and-physical-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Relations and physical names
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API and configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributor guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#defaults-and-identity-columns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Defaults and identity columns
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#indexes-and-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indexes and constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#preventing-overlapping-bookings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preventing overlapping bookings
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#relations-and-physical-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Relations and physical names
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="postgresql-schema-decisions">PostgreSQL schema decisions</h1>
+<h2 id="defaults-and-identity-columns">Defaults and identity columns</h2>
+<p>When a field has both defaults, the writer determines which value you get.
+For <code>stock = fields.IntField(default=7, db_default=42)</code>, Tortoise supplies
+<code>7</code> on creation. A direct SQL insert that omits the column gets <code>42</code>.
+An explicit SQL <code>NULL</code> bypasses both defaults and still has to satisfy
+the column's nullability.</p>
+<table>
+<thead>
+<tr>
+<th>Field added to an existing table</th>
+<th>Values for old rows</th>
+<th>Persistent SQL default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>IntField(default=7)</code></td>
+<td>7</td>
+<td>None</td>
+</tr>
+<tr>
+<td><code>IntField(null=True, default=7)</code></td>
+<td>NULL</td>
+<td>None</td>
+</tr>
+<tr>
+<td><code>IntField(default=7, db_default=42)</code></td>
+<td>42</td>
+<td>42</td>
+</tr>
+<tr>
+<td><code>DatetimeField(db_default=Now())</code></td>
+<td>PostgreSQL evaluates the expression</td>
+<td><code>CURRENT_TIMESTAMP</code></td>
+</tr>
+</tbody>
+</table>
+<p>Import <code>Now</code> and <code>SqlDefault</code> from <code>tortoise.fields.db_defaults</code>. A string
+is a literal. For example, <code>db_default="now()"</code> stores text on a text field.
+Use <code>Now()</code> for a timestamp expression. Treat <code>SqlDefault</code> and <code>RawSQL</code> as
+trusted SQL in your source code.</p>
+<p>A required addition with only a scalar Python default temporarily puts that
+value in the database. For example, adding <code>stock</code> with <code>default=7</code> produces</p>
+<pre><code class="language-sql">ALTER TABLE &quot;product&quot; ADD COLUMN &quot;stock&quot; INTEGER NOT NULL DEFAULT 7;
+ALTER TABLE &quot;product&quot; ALTER COLUMN &quot;stock&quot; DROP DEFAULT;
+</code></pre>
+<p>The first statement initializes existing rows. The second keeps future SQL
+inserts from silently acquiring an application default. A callable such as
+<code>uuid.uuid4</code> needs a <a href="../#working-with-existing-rows">data migration</a>
+to generate a distinct value per row. Likewise, adding a default to an
+existing nullable column leaves old nulls in place.</p>
+<p>Generated integer primary keys use <code>GENERATED BY DEFAULT AS IDENTITY</code>.
+This lets imports supply explicit IDs. When adding identity to a populated
+column, March initializes the sequence above the largest existing positive
+key. For an empty table or one containing only nonpositive IDs, the first
+generated value is 1. Later manual inserts do not advance the sequence.
+Use <code>generated=False</code> if the application always assigns IDs.</p>
+<h2 id="indexes-and-constraints">Indexes and constraints</h2>
+<p>This model allows a member to use the same address in two tenants. Within
+one tenant the pair must be unique. PostgreSQL also checks the age for
+writes from scripts and other applications.</p>
+<pre><code class="language-python">from tortoise import fields, models
+from tortoise.migrations.constraints import CheckConstraint, UniqueConstraint
+
+
+class Member(models.Model):
+    email = fields.CharField(max_length=255)
+    age = fields.IntField()
+    tenant = fields.CharField(max_length=50)
+
+    class Meta:
+        indexes = ((&quot;tenant&quot;, &quot;age&quot;),)
+        constraints = (
+            UniqueConstraint(fields=(&quot;tenant&quot;, &quot;email&quot;), name=&quot;member_tenant_email&quot;),
+            CheckConstraint(check=&quot;age &gt;= 18&quot;, name=&quot;member_age&quot;),
+        )
+</code></pre>
+<p>March normalizes <code>Meta.unique_together</code> into unique constraints. A change to
+only the name of a constraint uses <code>RenameConstraint</code>. Changing the rule
+requires removing the previous constraint before adding its replacement,
+even if the name stays the same. A field's <code>unique=True</code> creates a named
+constraint with a backing index, so a separate index on that field is
+usually redundant.</p>
+<p>Generated indexes support plain field lists. Expression indexes, custom
+access methods, partial indexes and conditional unique constraints require
+manual management. A predicate cannot simply be dropped because doing so
+would change which rows the index covers.</p>
+<h2 id="preventing-overlapping-bookings">Preventing overlapping bookings</h2>
+<p>A unique key on start time still allows a booking at 10:15 to overlap a
+10:00–10:30 appointment. An exclusion constraint rejects a pair of rows
+when the practitioner is the same <strong>and</strong> the time ranges overlap.</p>
+<pre><code class="language-python">from tortoise import fields, models
+
+from tortoisemarch import ExclusionConstraint, FieldRef, PostgresExtension, RawSQL
+
+
+class Practitioner(models.Model):
+    id = fields.UUIDField(primary_key=True)
+
+
+class Booking(models.Model):
+    practitioner = fields.ForeignKeyField(&quot;models.Practitioner&quot;)
+    start_at = fields.DatetimeField()
+    end_at = fields.DatetimeField()
+    cancelled = fields.BooleanField(default=False)
+
+    class Meta:
+        tortoisemarch_extensions = (PostgresExtension(&quot;btree_gist&quot;),)
+        tortoisemarch_constraints = (
+            ExclusionConstraint(
+                name=&quot;booking_no_overlap&quot;,
+                index_type=&quot;gist&quot;,
+                expressions=(
+                    (FieldRef(&quot;practitioner&quot;), &quot;=&quot;),
+                    (RawSQL(&quot;tstzrange(start_at, end_at, '[)')&quot;), &quot;&amp;&amp;&quot;),
+                ),
+                condition=&quot;NOT cancelled&quot;,
+            ),
+        )
+</code></pre>
+<ul>
+<li><code>[)</code> includes the start and excludes the end, so two appointments can
+  meet at a boundary. The condition excludes cancelled bookings.</li>
+<li><code>FieldRef</code> resolves the logical relation to its physical column, normally
+  <code>practitioner_id</code>. Plain strings in expression pairs are shorthand for
+  field references. SQL strings in <code>RawSQL</code>, checks and conditions must use
+  the actual column names because March passes them through verbatim.</li>
+<li>PostgreSQL requires immutable index expressions. Time zone rules can affect
+  interval arithmetic on <code>timestamptz</code>. To include a buffer, store the
+  adjusted bounds in columns and build the range from those columns.</li>
+<li><code>btree_gist</code> provides UUID equality for this GiST index. March installs
+  each declared extension once, before dependent constraints. Inspect
+  <code>RemoveExtension</code> when removing the final declaration. Other applications
+  in the same database may still depend on that extension.</li>
+</ul>
+<h2 id="relations-and-physical-names">Relations and physical names</h2>
+<p>A foreign key can have three different names. <code>Book.author</code> is the relation,
+<code>Book.author_id</code> is the scalar ORM attribute, and <code>source_field="writer_ref"</code>
+sets the physical column. If <code>Author.id</code> maps to <code>author_key</code>, the SQL must
+reference <code>author(author_key)</code>. A foreign key inherits the target's integer
+width or character length, while the target alone owns its ID generator.</p>
+<p>Use <code>db_constraint=False</code> to keep ORM navigation without a PostgreSQL
+foreign key. This also removes the dependency from table creation order.
+For circular enforced foreign keys, introduce one relation in a subsequent
+migration after both tables exist.</p>
+<p>An implicit many-to-many relation owns a join table. March creates it after
+both endpoints and removes it before dropping either endpoint. A registered
+through model owns its own columns, constraints and lifecycle. See the
+<a href="../upgrading/#many-to-many-tables">upgrade guide</a> before adopting a table or
+changing its ownership.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": [], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

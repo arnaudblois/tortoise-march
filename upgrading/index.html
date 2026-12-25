@@ -1,0 +1,905 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+        <link rel="prev" href="../postgresql/">
+      
+      
+        <link rel="next" href="../api/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Upgrading - Tortoise March</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#upgrading-from-010" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Tortoise March" class="md-header__button md-logo" aria-label="Tortoise March" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tortoise March
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Upgrading
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Tortoise March" class="md-nav__button md-logo" aria-label="Tortoise March" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Tortoise March
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../postgresql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#before-applying-new-migrations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Before applying new migrations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#integer-primary-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Integer primary keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-defaults-and-database-defaults" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python defaults and database defaults
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python defaults and database defaults">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#removing-a-legacy-sql-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removing a legacy SQL default
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#foreign-keys-with-custom-columns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Foreign keys with custom columns
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Foreign keys with custom columns">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#renaming-legacy-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Renaming legacy fields
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#composite-unique-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Composite unique constraints
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#many-to-many-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Many-to-many tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changes-already-applied-by-hand" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes already applied by hand
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-migrations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data migrations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#many-to-many-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Many-to-many limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API and configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributor guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#before-applying-new-migrations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Before applying new migrations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#integer-primary-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Integer primary keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-defaults-and-database-defaults" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python defaults and database defaults
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python defaults and database defaults">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#removing-a-legacy-sql-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removing a legacy SQL default
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#foreign-keys-with-custom-columns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Foreign keys with custom columns
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Foreign keys with custom columns">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#renaming-legacy-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Renaming legacy fields
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#composite-unique-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Composite unique constraints
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#many-to-many-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Many-to-many tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changes-already-applied-by-hand" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes already applied by hand
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-migrations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data migrations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#many-to-many-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Many-to-many limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="upgrading-from-010">Upgrading from 0.1.0</h1>
+<p>Version 0.1.0 could generate incorrect PostgreSQL schemas for integer primary
+keys, database defaults, custom foreign keys and many-to-many relationships.
+The fixes affect newly generated migrations. Existing migration files still
+produce the SQL they originally produced, so you may need a new migration to
+repair a database created with 0.1.0.</p>
+<h2 id="before-applying-new-migrations">Before applying new migrations</h2>
+<p>This version of March requires Tortoise ORM 1.1.8 or later (below 2.0). Run
+migration generation and preview the pending SQL.</p>
+<pre><code class="language-bash">uv run tortoisemarch makemigrations
+uv run tortoisemarch migrate --sql
+</code></pre>
+<p>Compare the SQL with your database. In particular, if you previously repaired
+columns or created tables by hand, check whether the new migration will try to
+make those same changes again. Keep your applied migration files intact.</p>
+<p>After reviewing the migration, apply it and check that generation is stable.</p>
+<pre><code class="language-bash">uv run tortoisemarch migrate
+uv run tortoisemarch makemigrations --check-only
+</code></pre>
+<h2 id="integer-primary-keys">Integer primary keys</h2>
+<p>A model with <code>fields.BigIntField(primary_key=True)</code> may have been migrated as
+an ordinary <code>INTEGER PRIMARY KEY</code> in 0.1.0. It should have a <code>BIGINT</code> column that
+generates IDs automatically. Tortoise March now uses PostgreSQL identity columns
+for generated integer keys, and respects <code>generated=False</code> for manually assigned IDs.</p>
+<p>For an existing table, the generated migration widens the column if necessary,
+adds an identity sequence and sets it so the next generated value is above the
+largest existing ID. If the column already has a sequence or a different SQL
+default, inspect it before applying this migration. Reconcile any earlier manual
+repair first. Widening an integer column cannot be reversed automatically because
+its rows may subsequently contain values outside the old integer range.</p>
+<h2 id="python-defaults-and-database-defaults">Python defaults and database defaults</h2>
+<p>Consider this field on a <code>Product</code> model.</p>
+<pre><code class="language-python">stock = fields.IntField(default=7, db_default=42)
+</code></pre>
+<p>When you call <code>Product.create()</code> without specifying <code>stock</code>, Tortoise supplies
+<code>7</code>. A SQL insert that omits <code>stock</code> receives <code>42</code> from PostgreSQL. Use
+<code>db_default</code> for a persistent SQL default, including <code>0</code>, <code>False</code>, an empty
+string, explicit <code>None</code> (SQL <code>NULL</code>), or an expression such as <code>Now()</code>.</p>
+<p>When adding a required field with a scalar Python default, March temporarily
+uses that value as a SQL default to fill existing rows, then drops the SQL
+default. A declared <code>db_default</code> stays on the column. For a required field with
+only a callable Python default, add the field as nullable, fill it in a data
+migration, then make it required.</p>
+<h3 id="removing-a-legacy-sql-default">Removing a legacy SQL default</h3>
+<p>Version 0.1.0 used scalar Python defaults as persistent SQL defaults. Suppose
+<code>Product.stock</code> was declared as <code>fields.IntField(default=7)</code>. The older
+migration created the column with <code>DEFAULT 7</code>. If that declaration stays the
+same, future migration generation preserves the old SQL default.</p>
+<p>To keep the Python default and remove the SQL default, generate an empty migration.</p>
+<pre><code class="language-bash">uv run tortoisemarch makemigrations --empty --name remove_stock_default
+</code></pre>
+<p>Replace its contents with the following code, adapting the model, table and
+field names to your project.</p>
+<pre><code class="language-python">from tortoisemarch.base import BaseMigration
+from tortoisemarch.operations import AlterField
+
+
+class Migration(BaseMigration):
+    operations = [
+        AlterField(
+            model_name=&quot;Product&quot;,
+            db_table=&quot;product&quot;,
+            field_name=&quot;stock&quot;,
+            old_options={&quot;type&quot;: &quot;IntField&quot;, &quot;default&quot;: 7},
+            new_options={
+                &quot;type&quot;: &quot;IntField&quot;,
+                &quot;default&quot;: 7,
+                &quot;db_default&quot;: {&quot;kind&quot;: &quot;none&quot;},
+            },
+        ),
+    ]
+</code></pre>
+<p>Check for the following statement in the preview. Rolling back this
+operation restores <code>DEFAULT 7</code>.</p>
+<pre><code class="language-sql">ALTER TABLE &quot;product&quot; ALTER COLUMN &quot;stock&quot; DROP DEFAULT;
+</code></pre>
+<h2 id="foreign-keys-with-custom-columns">Foreign keys with custom columns</h2>
+<p>Suppose <code>Parent.id</code> has <code>source_field="parent_key"</code> and <code>Child.parent</code> has
+<code>source_field="parent_ref"</code>. The expected constraint is on <code>child.parent_ref</code>
+and references <code>parent.parent_key</code>. Older March migrations could use
+<code>parent_id</code> or <code>id</code> in the SQL instead. They could also create a constraint even
+when the field declared <code>db_constraint=False</code>.</p>
+<p>Check the physical column names and foreign keys in PostgreSQL (for example,
+with <code>\d child</code> in <code>psql</code>). Review any generated column renames and constraint
+changes. If you have already corrected the database by hand, see the procedure
+below. Rename a referenced column in a separate migration from changes to the
+local FK column or its enforcement.</p>
+<p>New migrations name foreign keys explicitly. Names longer than 63 UTF-8
+bytes include a digest of the full name, so columns with a common prefix
+remain distinguishable. Legacy migrations still let PostgreSQL choose
+the name, which may have a numeric suffix. Keep those files unchanged.</p>
+<p>When a new migration must drop a legacy key, its SQL preview includes a
+<code>DO</code> block. At execution it locks the table and finds the single-column
+foreign key by the physical column in PostgreSQL's catalog. If none or
+more than one matches, the migration fails and its transaction rolls back.
+Inspect the constraints with <code>\d</code> in <code>psql</code> and resolve the discrepancy
+in a reviewed migration. Reversing a change to an implicit key restores
+the foreign key rule. PostgreSQL may assign a different name.</p>
+<h3 id="renaming-legacy-fields">Renaming legacy fields</h3>
+<p>New alterations preserve index and uniqueness information independently
+of a field's legacy SQL default. An indexed <code>title</code> renamed to <code>subtitle</code>
+on <code>book</code> also renames <code>book_title_idx</code> to <code>book_subtitle_idx</code>. If an
+earlier migration already renamed only the column, inspect the existing
+object names and correct any mismatch in a new migration.</p>
+<h3 id="composite-unique-constraints">Composite unique constraints</h3>
+<p>If you removed a <code>unique_together</code> rule involving a relation or a custom
+column, check the table with <code>\d</code> in <code>psql</code>. An older migration may have
+tried to drop a different constraint name and left the rule in place.
+For example, check for <code>book_author_title_uniq</code> even if an earlier migration
+dropped <code>book_author_id_title_uniq</code>. A clean <code>--check-only</code> cannot detect
+this difference. If the rule is obsolete, remove it by its actual name
+in a new migration after reviewing the affected columns.</p>
+<h2 id="many-to-many-tables">Many-to-many tables</h2>
+<p>An ordinary <code>Book.tags</code> many-to-many relationship can use a table named
+<code>book_tag</code> containing <code>book_id</code> and <code>tag_id</code>. Version 0.1.0 omitted implicit
+join tables. March now generates a <code>CreateManyToMany</code> operation for this
+relationship. If you defined a registered through model yourself, that model
+continues to define the table, its fields and constraints.</p>
+<p>If the implicit table is missing, apply the generated migration normally.
+If the table already exists, compare its two columns, types, nullability,
+foreign keys, delete actions and pair uniqueness with the generated SQL.
+Reconcile differences before proceeding. Check the names of the constraints and
+indexes too. If pair uniqueness is enabled, March uses an index name such as
+<code>book_tag_book_id_tag_id_uniq</code> and PostgreSQL foreign key names such as
+<code>book_tag_book_id_fkey</code>.</p>
+<ul>
+<li>If an earlier migration already creates this table, set <code>adopt_existing=True</code>
+  on the new, unapplied <code>CreateManyToMany</code> operation. This records the
+  relationship in migration state. March checks that the table exists.
+  Compare its schema yourself. Rolling back adoption leaves the table in
+  place.</li>
+<li>If you created the table outside migration history, keep the generated
+  <code>CreateManyToMany</code> operation so fresh databases will create it. Follow the
+  procedure below for changes that already exist in your database.</li>
+</ul>
+<h2 id="changes-already-applied-by-hand">Changes already applied by hand</h2>
+<p>If a generated repair has already been applied to a database, put that repair
+in its own migration file. After verifying that every change in that migration
+is already present and that the preceding migrations are applied, mark it as
+applied on that database with <code>--fake</code>. For a repair in migration 0007,
+preview the route and confirm that it contains only that repair.</p>
+<pre><code class="language-bash">uv run tortoisemarch migrate 0007 --sql
+uv run tortoisemarch migrate 0007 --fake
+</code></pre>
+<p>This records the migration and its checksum without executing its SQL. Fresh
+databases still run it normally. If the repair was already recorded in an
+earlier hand-written migration, you can instead add an <code>AlterField</code> with
+identical <code>old_options</code> and <code>new_options</code> describing the verified column to
+bring March's field state into sync without issuing additional DDL.</p>
+<h2 id="data-migrations">Data migrations</h2>
+<p>Historical models used by <code>RunPython</code> now retain <code>auto_now</code> and <code>auto_now_add</code>,
+database defaults, and the Python default factories <code>list</code>, <code>dict</code> and
+<code>uuid.uuid4</code>. For other application callables, provide the value explicitly in
+your data migration.</p>
+<h2 id="many-to-many-limitations">Many-to-many limitations</h2>
+<p>Through-table renames and non-overlapping key renames preserve
+existing rows. Removing an implicit join table deletes its rows, so March
+cannot automatically roll back that removal.</p>
+<p>Use a custom migration for the following changes.</p>
+<ul>
+<li>Changing the endpoint models or key types of a many-to-many relationship.</li>
+<li>Switching between an implicit table and a registered through model.</li>
+<li>Renaming a model table involved in a tracked many-to-many relationship.</li>
+</ul>
+<p>Rename a relationship and its through table in separate migrations. Implicit
+through-table names must be lowercase and unqualified.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": [], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

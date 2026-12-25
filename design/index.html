@@ -1,0 +1,954 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+        <link rel="prev" href="../api/">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Contributor guide - Tortoise March</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#contributor-guide" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Tortoise March" class="md-header__button md-logo" aria-label="Tortoise March" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tortoise March
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Contributor guide
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Tortoise March" class="md-nav__button md-logo" aria-label="Tortoise March" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Tortoise March
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../postgresql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API and configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributor guide
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributor guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#follow-one-change-through-the-system" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Follow one change through the system
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Follow one change through the system">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#why-generation-runs-offline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why generation runs offline
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-some-unchanged-keys-survive-compaction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why some unchanged keys survive compaction
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-operation-order-matters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why operation order matters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#concurrent-generation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Concurrent generation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-a-constraint-name-can-differ-from-its-columns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why a constraint name can differ from its columns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-historical-models-are-temporary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why historical models are temporary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-checksums-and-execution-share-source-bytes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why checksums and execution share source bytes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#testing-a-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Testing a change
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Testing a change">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#property-based-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Property-based tests
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#releases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Releases
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#follow-one-change-through-the-system" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Follow one change through the system
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Follow one change through the system">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#why-generation-runs-offline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why generation runs offline
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-some-unchanged-keys-survive-compaction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why some unchanged keys survive compaction
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-operation-order-matters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why operation order matters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#concurrent-generation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Concurrent generation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-a-constraint-name-can-differ-from-its-columns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why a constraint name can differ from its columns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-historical-models-are-temporary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why historical models are temporary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-checksums-and-execution-share-source-bytes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why checksums and execution share source bytes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#testing-a-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Testing a change
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Testing a change">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#property-based-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Property-based tests
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#releases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Releases
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="contributor-guide">Contributor guide</h1>
+<h2 id="follow-one-change-through-the-system">Follow one change through the system</h2>
+<p>A migration has two jobs. It updates PostgreSQL and describes the state
+later migrations will see. Every operation must keep these two views in
+agreement. A green SQL assertion alone can miss a replay bug.</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Code under <code>src/tortoisemarch/</code></th>
+<th>Question to ask</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Discover</td>
+<td><code>loader.py</code>, <code>conf.py</code></td>
+<td>Can a fresh checkout load the same files in the same order?</td>
+</tr>
+<tr>
+<td>Extract</td>
+<td><code>extractor.py</code>, <code>database_defaults.py</code></td>
+<td>Which ORM metadata affects SQL or a future historical model?</td>
+</tr>
+<tr>
+<td>Compare</td>
+<td><code>model_state.py</code>, <code>differ.py</code></td>
+<td>Can the old state become the new state without losing rows?</td>
+</tr>
+<tr>
+<td>Validate</td>
+<td><code>makemigrations.py</code>, <code>schema_filtering.py</code></td>
+<td>Does the renderer implement every detected change?</td>
+</tr>
+<tr>
+<td>Serialize</td>
+<td><code>operations.py</code>, <code>writer.py</code></td>
+<td>Can the generated file be imported without today's application code?</td>
+</tr>
+<tr>
+<td>Apply</td>
+<td><code>migrate.py</code>, <code>schema_editor.py</code>, <code>recorder.py</code></td>
+<td>Does the preview agree with the committed database change?</td>
+</tr>
+<tr>
+<td>Reverse</td>
+<td><code>base.py</code>, <code>historical_models.py</code></td>
+<td>Can each reverse callback see the schema at its own position?</td>
+</tr>
+</tbody>
+</table>
+<h3 id="why-generation-runs-offline">Why generation runs offline</h3>
+<p><code>makemigrations</code> reconstructs the old state with <code>mutate_state</code> and extracts
+the new state from registered models. Tortoise needs initialized apps to
+resolve fields and relation targets. A private copy of the configuration
+points at in-memory SQLite for that initialization. The database that
+will receive the migration may be offline or several files behind. SQL
+generation still targets PostgreSQL. The optional introspection module
+only sees a subset of schema metadata and cannot reconstruct Python defaults
+or relationship names.</p>
+<h3 id="why-some-unchanged-keys-survive-compaction">Why some unchanged keys survive compaction</h3>
+<p>An <code>AlterField</code> stores a patch to the preceding field. Missing options inherit
+earlier values. Newly generated alterations carry <code>explicit=True</code> so they
+can keep a legacy database default and still describe both physical columns.
+Unmarked migrations retain their original option handling. Some keys
+need to survive even when they are unchanged.</p>
+<ul>
+<li>The old physical column identifies the target before a rename. Rollback
+  needs the new name to find the same column.</li>
+<li>Changing <code>unique</code> may also create or remove a non-unique index. Preserve
+  the <code>index</code> flag on both sides so the renderer can decide.</li>
+<li>An explicit <code>None</code> can clear a previous override. Dropping that key would
+  leave the old value in state and repeat the migration on every run.</li>
+<li>A legacy migration with no <code>db_default</code> key used the Python default as a
+  SQL default. In the new format, <code>{"kind": "none"}</code> means no SQL default
+  and <code>{"kind": "literal", "value": None}</code> means an explicit SQL NULL.
+  Keeping these representations distinct prevents unrelated edits from
+  removing defaults that 0.1.0 created.</li>
+</ul>
+<p>Keep historical operation constructors loadable. Editing an applied file
+breaks the recorder checksum. When behaviour changes, add a regression
+fixture using the old payload and a forward repair. See
+<a href="../upgrading/">upgrading</a> for examples.</p>
+<h3 id="why-operation-order-matters">Why operation order matters</h3>
+<p>A foreign key requires its referenced table. The differ sorts new models by
+enforced foreign keys and drops removed models in reverse dependency order.
+A self-reference is legal inside its own table definition. A cycle spanning
+multiple tables needs separate creation and constraint steps. Remove foreign
+keys on surviving tables before dropping their targets.</p>
+<p>PostgreSQL constraint names must be distinct within a table. Unique and
+exclusion constraints also need a free name for their backing index in
+the schema. March checks both namespaces, including indexes created,
+removed or renamed by <code>AlterField</code>. It removes dependent indexes
+before their columns, then drops obsolete tables after detaching incoming
+foreign keys. Rollback releases replacement names before restoring old objects.
+A cycle of constraint renames needs a temporary name in a separate migration.</p>
+<p>PostgreSQL keeps object names on a column or table rename. March renames
+the objects it named itself. For older foreign keys it keeps the original
+name and resolves the constraint by column when a later change needs to
+drop it. See <a href="../upgrading/#foreign-keys-with-custom-columns">upgrading</a>.</p>
+<h3 id="concurrent-generation">Concurrent generation</h3>
+<p>Writers use a reentrant file lock in the migration directory. The CLI
+holds it from reading history through publishing the new file, so a
+waiting process sees the latest state. The writer also locks number
+allocation and publication when called directly. It writes the formatted
+file in a temporary subdirectory and creates the final path with an atomic
+hard link. The filesystem must support file locking and hard links.
+<code>--check-only</code> remains read-only and reserves no number. This lock does
+not coordinate database migrations. Run one <code>migrate</code> process per database.</p>
+<h3 id="why-a-constraint-name-can-differ-from-its-columns">Why a constraint name can differ from its columns</h3>
+<p>For <code>Book.Meta.unique_together = (("author", "title"),)</code>, the original SQL
+renderer names the constraint <code>book_author_title_uniq</code>. Its columns are
+<code>author_id</code> and <code>title</code>. Compare the physical columns when deciding whether
+two definitions enforce the same rule. Use the original declaration to
+derive the name for a drop or rename. Using <code>book_author_id_title_uniq</code>
+would let <code>DROP CONSTRAINT IF EXISTS</code> succeed while leaving the rule in place.</p>
+<p>The reverse case also matters. Suppose <code>title</code> becomes <code>subtitle</code> and both
+use <code>source_field="display_name"</code>. An explicitly named constraint may keep
+its SQL name and columns. A <code>RenameConstraint</code> with equal names updates the
+logical field reference in history without issuing SQL. Otherwise the next
+comparison can propose rebuilding the constraint.</p>
+<h3 id="why-historical-models-are-temporary">Why historical models are temporary</h3>
+<p>Suppose a file adds a column, runs Python and adds a second column.
+On rollback, the second column is gone when the reverse callback runs.
+Building models from the final schema would cause the ORM to select a
+missing column. March replays state forward to capture the schema at each
+Python callback, then consumes those snapshots in reverse.</p>
+<p>Tortoise caches SQL by connection, schema and table. Two historical versions
+of one table share that cache key despite having different insert columns.
+The historical registry temporarily removes conflicting entries and restores
+them on exit. Keep historical model references inside the callback.</p>
+<h3 id="why-checksums-and-execution-share-source-bytes">Why checksums and execution share source bytes</h3>
+<p>A same-length edit within one second can leave a timestamp-based Python
+bytecode cache entry looking valid. The runner reads a file's bytes once,
+computes its checksum and compiles those same bytes. This also keeps an
+edit made while a route is executing from changing the code under an
+already computed checksum. Migration files are trusted executable code.
+Keep work inside operations because discovery and previews import modules.</p>
+<h2 id="testing-a-change">Testing a change</h2>
+<p>Use <code>uv sync --locked</code> to match the CI environment. If you change
+dependencies, run <code>uv lock</code> and commit <code>uv.lock</code> with <code>pyproject.toml</code>.
+The lockfile pins the development environment. The wheel uses the dependency
+ranges in <code>pyproject.toml</code> so applications can resolve compatible versions.
+CI tests the locked dependencies on Python 3.13 with PostgreSQL 16 and 19.
+It also runs the suite on Python 3.12 with Tortoise ORM 1.1.8 on PostgreSQL 16.
+To reproduce the minimum-version run with a disposable database, run
+<code>uv run --python 3.12 --locked --with tortoise-orm==1.1.8 python -m pytest</code>.</p>
+<p>Follow <a href="../#development">development setup</a> to start the disposable
+PostgreSQL server. The tests share a database and reset the public schema,
+so run them serially. During development, narrow the run by behaviour.</p>
+<pre><code class="language-bash">uv run pytest -m &quot;not postgres&quot;
+uv run pytest -m postgres tests/test_schema_fidelity_integration.py
+uv run pytest
+uv run ruff check src tests
+uv run black --check src tests
+uv run mkdocs build --strict
+</code></pre>
+<p>For a new schema feature, test the full sequence.</p>
+<ol>
+<li>Extract the smallest model that exhibits the behaviour. Include a falsey
+   value, a custom physical name or a prior-version payload where relevant.</li>
+<li>Generate and import a real migration file. Reconstruct the project state.
+   Repeating the diff against the same models should yield no operations.</li>
+<li>Preview the SQL, apply it on PostgreSQL, and inspect both catalog metadata
+   and actual inserts. Include a row created before the change.</li>
+<li>Reverse the migration and verify the original schema and rows. If reversal
+   could destroy information, test the explicit refusal instead.</li>
+<li>Check failure paths. A failed file must leave its schema changes and its
+   recorder entry uncommitted. Review snapshot changes as migration code.</li>
+</ol>
+<h3 id="property-based-tests">Property-based tests</h3>
+<p>Hypothesis generates short histories of edits to real Tortoise models.
+Each history starts with two books and a mentorship between authors.
+The title values fit the shortest generated column, and the books have
+distinct, non-null titles. This lets the test combine length, uniqueness
+and nullability changes without introducing invalid data.</p>
+<ul>
+<li>Offline, every generated file must reload, pass <code>--check-only</code> and
+  preview the SQL that forward and reverse execution send to the driver.
+  Separate cases ensure that a single destructive operation refuses
+  rollback before sending SQL. Foreign key graphs are checked against
+  Python's <code>graphlib</code> for cycles and dependency order.</li>
+<li>On PostgreSQL, build each target schema from scratch inside a savepoint,
+  record its columns, constraints and indexes, then discard it. Apply the
+  migration files to populated tables and compare against those records
+  after each step in both directions. Check the original rows separately.
+  A correct final schema alone could hide a dropped and recreated table.</li>
+</ul>
+<p>The normal test run includes these properties. To see example counts or
+repeat a run with a fixed seed, use the following commands. Add
+<code>-m "not postgres"</code> to work offline.</p>
+<pre><code class="language-bash">uv run pytest tests/test_migration_properties.py tests/test_model_ordering.py --hypothesis-show-statistics
+uv run pytest tests/test_migration_properties.py --hypothesis-seed=42
+</code></pre>
+<p>Hypothesis shrinks failures to a smaller input and caches examples in
+<code>.hypothesis/</code>. Turn a useful failing history into an <code>@example</code> in the
+test so a fresh checkout always exercises it. Create temporary files and
+database transactions inside each example because a pytest fixture is
+shared across all examples of one test.</p>
+<h2 id="releases">Releases</h2>
+<p>Use <code>uv version --bump patch</code> for a patch release or <code>uv version X.Y.Z</code> to
+set a specific version. Commit <code>pyproject.toml</code>, <code>uv.lock</code> and the changelog
+together. After merging to <code>main</code>, tag that commit with the version, optionally
+prefixed with <code>v</code>, and publish a GitHub Release. CI rejects a mismatched tag.</p>
+<p>Every branch builds a source distribution and wheel with <code>uv build --no-sources</code>.
+CI runs the wheel's <code>tortoisemarch --version</code> in an isolated environment to
+catch missing package files or a broken console entry point. The upload jobs
+use those same artifacts so builds never need publishing credentials.</p>
+<ul>
+<li>Pushes to <code>main</code> deploy the docs and publish a development build to TestPyPI
+  using <code>TEST_PYPI_API_TOKEN</code>. The run ID and attempt number distinguish
+  retries. Only the build checkout gets the development suffix.</li>
+<li>Published releases sign the distributions and use <code>uv publish</code> with PyPI
+  trusted publishing. The upload job uses the <code>pypi</code> GitHub environment,
+  which must match the environment configured in PyPI's trusted publisher
+  for <code>ci.yml</code>. Only this upload job can request a GitHub identity token.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": [], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

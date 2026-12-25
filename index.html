@@ -1,0 +1,922 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+      
+        <link rel="next" href="postgresql/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Tortoise March</title>
+      
+    
+    
+      <link rel="stylesheet" href="assets/stylesheets/main.57a0d79d.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL(".",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#tortoise-march" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="." title="Tortoise March" class="md-header__button md-logo" aria-label="Tortoise March" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tortoise March
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Getting started
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="." title="Tortoise March" class="md-nav__button md-logo" aria-label="Tortoise March" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Tortoise March
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="." class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#quick-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quick start
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Quick start">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-register-your-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Register your models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-configure-march" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Configure March
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-generate-inspect-and-apply" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Generate, inspect and apply
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#working-with-existing-rows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Working with existing rows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#postgresql-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PostgreSQL constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#protecting-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Protecting history
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#development" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Development
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="postgresql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="upgrading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API and configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributor guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#quick-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quick start
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Quick start">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-register-your-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Register your models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-configure-march" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Configure March
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-generate-inspect-and-apply" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Generate, inspect and apply
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#working-with-existing-rows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Working with existing rows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#postgresql-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PostgreSQL constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#protecting-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Protecting history
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#development" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Development
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="tortoise-march">Tortoise March</h1>
+<p><em>Slow and steady wins the schema migration.</em></p>
+<p>Tortoise March turns changes to your <a href="https://tortoise.github.io/">Tortoise ORM</a>
+models into Python migrations. Review each file alongside the model change,
+preview the SQL, then apply it to PostgreSQL.</p>
+<ul>
+<li><strong>One history for all apps.</strong> Keep every schema change in one ordered
+  <code>migrations/</code> directory.</li>
+<li><strong>Historical models.</strong> Use <code>RunPython</code> to query rows with the fields
+  available at that step in the migration.</li>
+<li><strong>PostgreSQL constraints.</strong> Declare indexes, named constraints and extensions
+  on your models. March installs required extensions first.</li>
+</ul>
+<p><strong>Upgrading from 0.1.0?</strong> Read the <a href="upgrading/">upgrade guide</a> before
+applying new migrations. Existing files still generate their original SQL,
+so some databases need a follow-up migration to repair keys or defaults.</p>
+<h2 id="quick-start">Quick start</h2>
+<p>Use <strong>Python 3.12+</strong>, <strong>Tortoise ORM 1.1.8 or later (below 2.0)</strong> and an empty
+<strong>PostgreSQL</strong> database. Set <code>DATABASE_URL</code> to its connection URL. From your
+application directory, install the published release with
+<a href="https://docs.astral.sh/uv/">uv</a>. If you're starting in an empty directory,
+run <code>uv init --bare</code> first.</p>
+<pre><code class="language-bash">uv add tortoise-march
+</code></pre>
+<p>Use <code>uv run</code> so the CLI can import your application's settings, models and
+dependencies. If you installed with <code>pip install tortoise-march</code> in an
+active virtual environment, omit <code>uv run</code> throughout.</p>
+<h3 id="1-register-your-models">1. Register your models</h3>
+<p>Already have a Tortoise configuration? <a href="#2-configure-march">Point March at it</a>
+and skip the sample app. Otherwise, start with a single book model.</p>
+<pre><code class="language-python"># myproj/models.py
+from tortoise import fields, models
+
+
+class Book(models.Model):
+    title = fields.CharField(max_length=200)
+</code></pre>
+<pre><code class="language-python"># myproj/settings.py
+import os
+
+TORTOISE_ORM = {
+    &quot;connections&quot;: {&quot;default&quot;: os.environ[&quot;DATABASE_URL&quot;]},
+    &quot;apps&quot;: {
+        &quot;models&quot;: {&quot;models&quot;: [&quot;myproj.models&quot;], &quot;default_connection&quot;: &quot;default&quot;},
+    },
+}
+</code></pre>
+<h3 id="2-configure-march">2. Configure March</h3>
+<p>Add this section to <code>pyproject.toml</code> and run commands from the same directory.
+For a <code>src/myproj/</code> layout, also set <code>src_folder = "src"</code>.</p>
+<pre><code class="language-toml">[tool.tortoisemarch]
+tortoise_orm = &quot;myproj.settings:TORTOISE_ORM&quot;
+location = &quot;migrations&quot;
+</code></pre>
+<p>The CLI imports the settings and initializes Tortoise for you. Keep database
+setup out of module imports so generating a file cannot create tables by accident.</p>
+<p>For a separate <code>.tortoisemarch.cfg</code> file or migrations supplied by another
+app, see the <a href="api/">configuration reference</a>. March plans included
+directories first. A label distinguishes <code>vendor:0001_initial</code> from your
+project's <code>0001_initial</code>.</p>
+<h3 id="3-generate-inspect-and-apply">3. Generate, inspect and apply</h3>
+<pre><code class="language-bash">uv run tortoisemarch makemigrations
+uv run tortoisemarch show-sql 0001
+uv run tortoisemarch migrate --sql
+</code></pre>
+<p>Open <code>migrations/0001_initial.py</code> and find the <code>CreateModel</code> operation for <code>Book</code>.
+Check that the SQL creates the <code>book</code> table with a required <code>title</code> column.
+When you're ready, apply the migration and check that the files match the models.</p>
+<pre><code class="language-bash">uv run tortoisemarch migrate
+uv run tortoisemarch makemigrations --check-only
+</code></pre>
+<p>Expect <code>No changes detected.</code> Commit the migration with your model change.</p>
+<h2 id="commands">Commands</h2>
+<p>Prefix each command with <code>uv run tortoisemarch</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>makemigrations --name add_slug</code></td>
+<td>Generate a named migration from model changes.</td>
+</tr>
+<tr>
+<td><code>makemigrations --check-only</code></td>
+<td>Exit with an error if a migration is missing. Useful in CI.</td>
+</tr>
+<tr>
+<td><code>makemigrations --empty --name fill_slugs</code></td>
+<td>Create a stub for a data migration.</td>
+</tr>
+<tr>
+<td><code>show-sql 0002</code></td>
+<td>Print one file's forward SQL without connecting to PostgreSQL.</td>
+</tr>
+<tr>
+<td><code>migrate --sql</code></td>
+<td>Preview pending SQL using the database's recorded history.</td>
+</tr>
+<tr>
+<td><code>migrate</code></td>
+<td>Apply all pending migrations.</td>
+</tr>
+<tr>
+<td><code>migrate 0002 --sql</code></td>
+<td>Preview the SQL needed to reach a target.</td>
+</tr>
+<tr>
+<td><code>migrate 0002</code></td>
+<td>Move forward or backward, leaving the target applied.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Checking changes.</strong> <code>makemigrations</code> compares models with every migration
+file, including pending ones. This keeps generation independent of which
+migrations you've applied locally. A clean <code>--check-only</code> cannot detect manual
+edits to the database. Use <code>--location</code> to override the migration directory.</p>
+<p><strong>Rolling back.</strong> Targets accept a unique prefix or a full name without <code>.py</code>.
+Going from <code>0004</code> to <code>0002</code> reverses <code>0004</code> and then <code>0003</code>. Preview first.
+Dropping a column loses its data, and some operations refuse automatic rollback.
+Review Python callbacks separately because SQL previews skip them.</p>
+<h2 id="working-with-existing-rows">Working with existing rows</h2>
+<p>Suppose every book needs a required slug based on its ID. Existing rows need
+a value before PostgreSQL can enforce <code>NOT NULL</code>.</p>
+<p><strong>Add the column.</strong> Start with <code>slug = fields.CharField(max_length=64, null=True)</code>
+on <code>Book</code>. Generate the schema change and a separate migration to fill in the slugs.</p>
+<pre><code class="language-bash">uv run tortoisemarch makemigrations --name add_slug
+uv run tortoisemarch makemigrations --empty --name fill_slugs
+</code></pre>
+<p><strong>Backfill the rows.</strong> Replace the contents of <code>migrations/0003_fill_slugs.py</code>
+with this migration.</p>
+<pre><code class="language-python">from tortoisemarch.base import BaseMigration
+from tortoisemarch.operations import RunPython
+
+
+async def forwards(apps):
+    Book = apps.get_model(&quot;Book&quot;)
+    async for book in Book.filter(slug__isnull=True):
+        book.slug = f&quot;book-{book.id}&quot;
+        await book.save(update_fields=[&quot;slug&quot;])
+
+
+class Migration(BaseMigration):
+    operations = [RunPython(forwards)]
+</code></pre>
+<p><strong>Why use <code>apps.get_model</code>?</strong> Your current <code>Book</code> class may already include
+columns that don't exist at step <code>0003</code>. The historical model lets this
+migration run on a fresh database years later. It includes the schema, but
+omits custom methods and managers.</p>
+<p><strong>Make the field required.</strong> Run <code>migrate</code> to apply both files. Verify that
+every row has a slug and that new writes supply one. Remove <code>null=True</code>,
+run <code>makemigrations</code>, confirm the backfill when prompted and apply the final
+migration.</p>
+<p>This backfill deliberately has no reverse function. Clearing slugs on rollback
+could erase later edits. If your data change has a safe inverse, use
+<code>RunPython(forwards, reverse_func=backwards)</code>. See the
+<a href="api/#runpython">supported callback signatures</a>.</p>
+<p>For a constant value, see <a href="postgresql/#defaults-and-identity-columns">defaults and identity columns</a>.
+A new default on an existing column affects future writes and leaves existing
+rows unchanged.</p>
+<h2 id="postgresql-constraints">PostgreSQL constraints</h2>
+<p>A room can have consecutive bookings, but two bookings for the same room
+must never overlap. PostgreSQL can enforce that rule even when two requests
+arrive at once.</p>
+<pre><code class="language-py">from tortoise import fields, models
+from tortoisemarch import ExclusionConstraint, FieldRef, PostgresExtension, RawSQL
+
+
+class Booking(models.Model):
+    room = fields.IntField()
+    start_at = fields.DatetimeField()
+    end_at = fields.DatetimeField()
+
+    class Meta:
+        tortoisemarch_extensions = (PostgresExtension(&quot;btree_gist&quot;),)
+        tortoisemarch_constraints = (
+            ExclusionConstraint(
+                name=&quot;no_overlapping_bookings&quot;,
+                index_type=&quot;gist&quot;,
+                expressions=(
+                    (FieldRef(&quot;room&quot;), &quot;=&quot;),
+                    (RawSQL(&quot;tstzrange(start_at, end_at, '[)')&quot;), &quot;&amp;&amp;&quot;),
+                ),
+            ),
+        )
+</code></pre>
+<p>Here, <code>btree_gist</code> lets the GiST index compare room numbers for equality.
+The range includes its start and excludes its end (<code>[)</code>), so one booking
+can start the moment another ends. March resolves <code>FieldRef</code> to a database
+column and emits <code>RawSQL</code> verbatim. Use only trusted, static SQL expressions.</p>
+<p>For unique and check constraints, import <code>UniqueConstraint</code> and <code>CheckConstraint</code>
+from <code>tortoise.migrations.constraints</code> and declare them on <code>Meta.constraints</code>.
+March also tracks <code>unique_together</code> and <code>unique=True</code>. Conditional unique
+constraints are unsupported.</p>
+<p>Renaming a constraint produces <code>RenameConstraint</code>. Changing its rule produces
+a removal and an addition. See the
+<a href="postgresql/#indexes-and-constraints">constraint guide</a>
+for more examples.</p>
+<h2 id="protecting-history">Protecting history</h2>
+<p>March records each applied file's name and SHA-256 checksum in
+<code>tortoisemarch_applied_migrations</code>. Each migration and its recorder update
+commit together. If the third file fails, the first two remain applied.
+Even reformatting a file changes its checksum. If a file is missing or has
+changed, restore it from version control and put corrections in a new migration.</p>
+<ul>
+<li>Review inferred renames, drops and generated SQL before applying. Run
+  one migration process at a time for each database.</li>
+<li>Use <code>migrate --fake</code> only after verifying that the database already reflects
+  <strong>every step</strong> in the plan. It updates the recorder and skips the operations.</li>
+<li>Reserve <code>migrate --fake --rewrite-history</code> for disposable development databases.
+  It replaces recorded history in a single transaction and cannot repair schema drift.</li>
+</ul>
+<h2 id="development">Development</h2>
+<p>Install the checkout and its development tools, then run the checks that
+work without a database.</p>
+<pre><code class="language-bash">git clone https://github.com/arnaudblois/tortoise-march.git
+cd tortoise-march
+uv sync --locked
+uv run pytest -m &quot;not postgres&quot;
+uv run ruff check src tests
+uv run black --check src tests
+uv run mkdocs build --strict
+</code></pre>
+<p>The PostgreSQL tests <strong>drop and recreate the public schema</strong> before each
+test. The disposable PostgreSQL 18 service in <code>compose.yml</code> provides
+<code>testdb</code> on <code>localhost:5445</code>. To use another disposable database, set
+<code>TORTOISEMARCH_TEST_DATABASE_URL</code>. The suite ignores the application's
+<code>DATABASE_URL</code> to prevent accidental resets.</p>
+<pre><code class="language-bash">docker compose up -d --wait postgres
+uv run pytest
+docker compose down
+</code></pre>
+<p>Preview the documentation with <code>uv run mkdocs serve</code>. The
+<a href="design/">contributor guide</a> covers the migration lifecycle,
+property-based tests and publishing a release.
+<a href="https://github.com/arnaudblois/tortoise-march/issues">Issues</a> and pull
+requests are welcome.</p>
+<p><a href="https://github.com/arnaudblois/tortoise-march/blob/main/LICENSE">MIT</a> © <a href="https://github.com/arnaudblois">Arnaud Blois</a></p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": [], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
