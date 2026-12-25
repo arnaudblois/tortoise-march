@@ -751,8 +751,10 @@ async def test_remove_constraint_rollback_uses_fk_hints_and_custom_column_map():
     )
 
     assert rollback_sql == [
-        'ALTER TABLE "booking" ADD CONSTRAINT "booking_practitioner_slot_uniq" '
-        'UNIQUE ("practitioner_id", "slot_key");',
+        (
+            'ALTER TABLE "booking" ADD CONSTRAINT "booking_practitioner_slot_uniq" '
+            'UNIQUE ("practitioner_id", "slot_key");'
+        ),
     ]
 
 
@@ -767,8 +769,10 @@ async def test_old_unnamed_constraint_rollback_uses_the_name_actually_created():
     )
     editor = PostgresSchemaEditor()
     assert await add.to_sql(None, editor) == [
-        'ALTER TABLE "book" ADD CONSTRAINT "book_author_title_uniq" '
-        'UNIQUE ("author_id", "title");',
+        (
+            'ALTER TABLE "book" ADD CONSTRAINT "book_author_title_uniq" '
+            'UNIQUE ("author_id", "title");'
+        ),
     ]
     assert await add.to_sql_unapply(None, editor) == [
         'ALTER TABLE "book" DROP CONSTRAINT IF EXISTS "book_author_title_uniq";',

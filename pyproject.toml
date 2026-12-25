@@ -1,6 +1,6 @@
 [project]
 name = "tortoise-march"
-version = "0.2.0b1"
+version = "0.2.0b2"
 description = "A Django-style migration system for Tortoise ORM"
 authors = [{ name = "Arnaud Blois", email = "opensource@arnaudblois.com" }]
 license = "MIT"
@@ -11,7 +11,7 @@ dependencies = [
     "tortoise-orm>=1.1.8,<2.0.0",
     "asyncpg>=0.31.0",
     "black>=26.1.0",
-    "filelock>=3.25.2,<4",
+    "filelock>=4.7.0,<5",
 ]
 
 [project.urls]
@@ -26,19 +26,19 @@ dev = [
     "hypothesis>=6.150.0,<7",
     "pytest>=9.0.1,<10",
     "pytest-asyncio>=1.1.0,<2",
-    "ruff>=0.15.2,<0.16",
-    "isort>=8.0.0,<9",
+    "ruff>=0.17.8,<0.18",
+    "isort>=9.0.2,<10",
     "pre-commit>=4.2.0,<5",
     "ipython>=9.4.0,<10",
     "mkdocs>=1.6.1,<2",
     "mkdocs-material>=9.6.19,<10",
     "mkdocs-autorefs>=1.4.3,<2",
     "mkdocs-include-markdown-plugin>=7.1.7,<8",
-    "syrupy>=5.0.0,<6",
+    "syrupy>=7.0.4,<8",
 ]
 
 [build-system]
-requires = ["uv_build>=0.13.10,<0.14"]
+requires = ["uv_build>=0.14.0,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -67,6 +67,7 @@ select = [
     "ALL",
 ]
 ignore = [
+    "CPY001",  # Keep the project-wide copyright notice in LICENSE.
     "D105",
     "D106",
     "D203",

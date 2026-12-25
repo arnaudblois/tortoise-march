@@ -492,8 +492,10 @@ def test_sql_alter_field_rewrites_fk_constraint_for_on_delete_change():
 
     assert stmts == [
         'ALTER TABLE "book" DROP CONSTRAINT IF EXISTS "book_author_ref_fkey";',
-        'ALTER TABLE "book" ADD CONSTRAINT "book_author_ref_fkey" '
-        'FOREIGN KEY ("author_ref") REFERENCES "author" ("id") ON DELETE RESTRICT;',
+        (
+            'ALTER TABLE "book" ADD CONSTRAINT "book_author_ref_fkey" '
+            'FOREIGN KEY ("author_ref") REFERENCES "author" ("id") ON DELETE RESTRICT;'
+        ),
     ]
 
 

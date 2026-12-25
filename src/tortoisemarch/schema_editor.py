@@ -103,8 +103,8 @@ class SchemaEditor(ABC):
         field_name: str,
         old_options: dict[str, Any],
         new_options: dict[str, Any],
-        new_name: str | None = None,
         *,
+        new_name: str | None = None,
         explicit: bool = False,
     ) -> None:
         """Alter constraints/defaults on a column and optionally rename it."""
@@ -116,6 +116,7 @@ class SchemaEditor(ABC):
         db_table: str,
         old_name: str,
         new_name: str,
+        *,
         old_db_column: str | None = None,
         new_db_column: str | None = None,
     ) -> None:
@@ -758,8 +759,10 @@ class PostgresSchemaEditor(SchemaEditor):
         # IDENTITY is a column property, never part of ALTER COLUMN TYPE.
         sql_type = self.sql_for_field(new_type, {**new, "generated": False})
         return [
-            f"ALTER TABLE {self._q_ident(db_table.lower())} "
-            f"ALTER COLUMN {self._q_ident(column_name)} TYPE {sql_type};",
+            (
+                f"ALTER TABLE {self._q_ident(db_table.lower())} "
+                f"ALTER COLUMN {self._q_ident(column_name)} TYPE {sql_type};"
+            ),
         ]
 
     def _alter_column_attributes(
@@ -1233,8 +1236,8 @@ class PostgresSchemaEditor(SchemaEditor):
         field_name: str,
         old_options: dict[str, Any],
         new_options: dict[str, Any],
-        new_name: str | None = None,
         *,
+        new_name: str | None = None,
         explicit: bool = False,
     ) -> None:
         """Execute the PG SQL statement for field alteration."""
@@ -1243,7 +1246,7 @@ class PostgresSchemaEditor(SchemaEditor):
             field_name,
             old_options,
             new_options,
-            new_name,
+            new_name=new_name,
             explicit=explicit,
         ):
             await self._execute(conn, stmt)
@@ -1254,6 +1257,7 @@ class PostgresSchemaEditor(SchemaEditor):
         db_table: str,
         old_name: str,
         new_name: str,
+        *,
         old_db_column: str | None = None,
         new_db_column: str | None = None,
     ) -> None:
